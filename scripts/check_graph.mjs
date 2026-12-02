@@ -75,7 +75,16 @@ async function main() {
   }
 
   // 3. 参考图数量 vs 提示词里的 <imageN> / <Picture N>
-  const prompt = g['6']?.inputs?.prompt ?? g['83']?.inputs?.value ?? '';
+  const resolveStr = v => (typeof v === 'string' ? v : Array.isArray(v) ? String(g[v[0]]?.inputs?.value ?? '') : '');
+  const h3Node = g['9']?.class_type === 'MiniMaxH3ReferenceToVideo'
+    ? g['9']
+    : g['6']?.class_type === 'MiniMaxH3ReferenceToVideo'
+      ? g['6']
+      : null;
+  const h3Id = h3Node === g['9'] ? '9' : '6';
+  const prompt = h3Node
+    ? resolveStr(h3Node.inputs?.prompt)
+    : (g['83']?.inputs?.value ?? g['627']?.inputs?.text ?? g['1']?.inputs?.text ?? '');
   const maxTag = re => {
     const m = [...String(prompt).matchAll(re)].map(x => Number(x[1]));
     return m.length ? Math.max(...m) : 0;
@@ -90,35 +99,53 @@ async function main() {
     if (expect && Number(expect) !== wired) err(`预期参考图 ${expect} 张，实际接 ${wired} 张`);
   }
 
-  if (g['6']) {
-    const wired = Object.keys(g['6'].inputs || {}).filter(k => k.startsWith('ref_images.ref_image_')).length;
+  if (h3Node) {
+    const wired = Object.keys(h3Node.inputs || {}).filter(k => k.startsWith('ref_images.ref_image_')).length;
     const tagged = maxTag(/<Picture\s*(\d+)>/g);
     if (wired !== tagged && !raw.includes('REPLACE_WITH')) err(`视频参考图数量不一致：已接 ${wired} 张，提示词里最大 <Picture ${tagged}>`);
     const expect = val('--pictures', null);
     if (expect && Number(expect) !== wired) err(`预期 Picture ${expect} 张，实际接 ${wired} 张`);
-    if (g['6'].inputs?.ref_image_size === 'max') warn('ref_image_size=max 会慢数倍，除非有明确理由');
+    if (h3Node.inputs?.ref_image_size === 'max') warn(`${h3Id}.ref_image_size=max 会慢数倍，除非有明确理由`);
   }
 
   // 4. 帧数与分块
   const formula = 'max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17';
-  if (g['17'] && g['40']) {
-    const sec = Number(g['17'].inputs?.value);
+  const [secId, exprId] = g['67']?.class_type === 'PrimitiveFloat' && g['66']?.class_type === 'ComfyMathExpression'
+    ? ['67', '66']
+    : g['17']?.class_type === 'PrimitiveFloat' && g['40']?.class_type === 'ComfyMathExpression'
+      ? ['17', '40']
+      : [null, null];
+  if (secId && exprId) {
+    const sec = Number(g[secId].inputs?.value);
     const n = Math.max(5, Math.round(sec * 24));
-    const frames = n + ((5 - (n % 17)) % 17);
-    if (g['40'].inputs?.expression !== formula) warn('40 的公式被改过，帧数不再受 17k+5 保护');
+    const frames = n + ((22 - (n % 17)) % 17);
+    if (g[exprId].inputs?.expression !== formula) warn(`${exprId} 的公式被改过，帧数不再受 17k+5 保护`);
     const expect = val('--frames', null);
-    if (expect && Number(expect) !== frames) err(`预期 ${expect} 帧，按 17.value=${sec} 实得 ${frames} 帧`);
-    const isPass2 = Boolean(g['113'] || g['118']);
-    if (isPass2 && frames > 192 && !g['98']) err(`${frames} 帧但缺 98（时间分块），二采大概率 OOM`);
-    if (isPass2 && frames > 192 && g['98'] && Number(g['98'].inputs?.chunk_length) > 153) {
-      warn(`chunk_length=${g['98'].inputs?.chunk_length}，8GB 建议保持 153 或更低`);
+    if (expect && Number(expect) !== frames) err(`预期 ${expect} 帧，按 ${secId}.value=${sec} 实得 ${frames} 帧`);
+    const isSplitCls = c => c === 'MMH3TemporalSplitParams' || c === 'MMH3TemporalSplitParamsV10';
+    const splitId = isSplitCls(g['34']?.class_type) ? '34' : isSplitCls(g['98']?.class_type) ? '98' : null;
+    const splitNode = splitId ? g[splitId] : null;
+    const isPass2 = Boolean(
+      g['31']?.class_type === 'MMH3UltimateUpscale'
+      || g['31']?.class_type === 'MMH3SplitUpscale'
+      || g['113']?.class_type === 'MMH3UltimateUpscale'
+      || g['113']?.class_type === 'CreateVideo'
+      || g['118']
+    );
+    if (isPass2 && frames > 192 && !splitNode) err(`${frames} 帧但缺时间分块节点（34/98），二采大概率 OOM`);
+    if (!isPass2 && frames > 192 && Number(g['12']?.inputs?.megapixels ?? 0) >= 0.5) {
+      warn(`${frames} 帧超过 0.7MP 一采实测上限（192 帧 / 8s），8GB 显存大概率 OOM，建议改用 h3_pass2.json（--pass2）`);
+    }
+    const chunkLen = Number(splitNode?.inputs?.chunk_frames ?? splitNode?.inputs?.chunk_length);
+    if (isPass2 && frames > 192 && splitNode && chunkLen > 153) {
+      warn(`chunk_frames/chunk_length=${chunkLen}，8GB 建议保持 153 或更低`);
     }
   }
 
   // 5. 输出前缀
-  const defaults = new Set(['agent_test/KF', 'agent_test/P1', 'agent_test/P2', 'MOSS/asset']);
+  const defaults = new Set(['agent_test/KF', 'agent_test/P1', 'agent_test/P2', 'MOSS/asset', 'video/放大后']);
   for (const [id, n] of Object.entries(g)) {
-    if (n.class_type !== 'SaveImage' && n.class_type !== 'VHS_VideoCombine') continue;
+    if (!['SaveImage', 'VHS_VideoCombine', 'SaveVideo'].includes(n.class_type)) continue;
     const p = n.inputs?.filename_prefix;
     if (!p) err(`${id} 没有 filename_prefix`);
     else if (defaults.has(p) && !has('--allow-default-prefix')) warn(`${id} 还是模板默认前缀 ${p}`);

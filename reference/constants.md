@@ -8,23 +8,24 @@
 |---|---|---|
 | Qwen 单图编辑 | 1 参考图，672×384，9 sigma | 19.7s |
 | Qwen 四图合成 | 4 参考图，1376×768，9 sigma | 187.5s（约 18s/步） |
-| H3 一采 | 124 帧，608×352，8 步 | 94.9s |
-| H3 一采 | 243 帧，608×352，8 步 | 约 180s |
-| H3 一采 + 二采 | 243 帧，608×352 → 1216×704 | **682s（11 分 22 秒）** |
-| 模型热切换 | Qwen ↔ H3 | 20–40s（staged 重载） |
+| H3 默认一采 + VSR 2×（`hybrid_b25-49 + 三LoRA`） | 124 帧（5.17s），`640×1152` → `1280×2304`，6 步 | **285.4s**（含 VSR 2× 全程） |
+| H3 默认一采（8s 极限对照） | 192 帧（8s），`640×1152`（0.7MP），6 步 | **585.8s**（显存余 ~834MB，`match`） |
+| H3 一采（`ref_image_size="max"` 对照） | 192 帧（8s），`640×1152`，6 步 | 841.0s（显存仅剩 ~100MB，不建议） |
+| H3 备选二采（`>8s` 长镜头） | 243 帧，352×608 → 704×1216 | 约 682s |
+| `RTXVideoSuperResolution` 2× 单独超分 | 124 帧，`640×1152` → `1280×2304`（含加载封装） | **10.0s**（稳态约 0.070s/帧） |
+| 模型热切换 | Qwen ↔ H3 / `/free` 后 | 20–40s（`/free` 后 VRAM 约回 6.76–6.9GB） |
 
 agent 侧超时建议：生图 600s，一采 900s，二采 1800s。
 
 ## 分辨率
 
-- `8.megapixels = 0.2`、16:9、multiple 32 → **608×352**
-- `151 = 2`（二采倍数） → **1216×704**
-- 要 1344×768：`megapixels ≈ 0.26` → 672×384，×2 才等于 1344×768
+- **默认一采 + VSR 2×（`h3_pass1.json`）**：`12.megapixels = 0.7` 采样（`640×1152` / `1152×640`）→ `201 RTXVideoSuperResolution` 2× 直出竖屏 **`1280×2304`**（横屏 **`2304×1280`**），单采极限 **`8s / 192 帧`**，总装无需再放大
+- **备选二采（`h3_pass2.json`）**：`12.megapixels = 0.2` → 一采 `352×608` × 2 → **`704×1216`**（横屏 **`1216×704`**）
 - Qwen 母图：1376×768（1MP），单图修复可降到 1024×576
 
 ## 帧数
 
-公式（`40` 号节点）：`max(5, round(a*24)) + (5 - (max(5, round(a*24)) % 17)) % 17`
+公式（`66` 号节点）：`max(5, round(a*24)) + (5 - (max(5, round(a*24)) % 17)) % 17`
 
 | 输入秒数 | 帧数 | 实际时长 |
 |---|---|---|
@@ -37,25 +38,20 @@ agent 侧超时建议：生图 600s，一采 900s，二采 1800s。
 
 ## 时间分块（二采）
 
-- `98`：`chunk_length=153`、`temporal_overlap=17`、`anchor_strength=0.99`
+- `34`：`chunk_length=153`、`temporal_overlap=17`、`anchor_strength=0.99`
 - 243 帧 → 采样分 2 块（日志可见两次 4 步，3:08 + 2:09）
 - 3D 放大节点自带一层分块：`[MinimaxH3-3D] temporal chunking: T=72 chunks=3 overlap=5`
 - 二采阶段显存最低余量 **970MB**；`/free` 后回到 6.9GB
 - 全程 **0 次 OOM**（含 243 帧）
 
-## 二采 sigma 预设（原工作流子图「二采步数选择」）
+## 二采 sigma 预设（`8G工作流最终版.json`）
 
-| 子图输出 | 标签 | sigmas |
-|---|---|---|
-| 337 | 3步 | 0.65, 0.44, 0.21, 0 |
-| **338** | **4步（模板使用）** | **0.65, 0.53, 0.33, 0.13, 0** |
-| 339 | 5步 | 0.65, 0.54, 0.42, 0.28, 0.13, 0 |
-| 5502 | 6步 | 0.65, 0.55, 0.45, 0.34, 0.23, 0.12, 0 |
+- Node `45`（`ManualSigmas`）：`0.5064, 0.3781, 0.2323, 0.0889, 0.0000`（4 步）
 
-## 一采 / 二采的关系
+## 一采 / 二采的选用
 
-- 同一提交内：二采复用一采的 latent（`90 ← 7.denoised_output`），内容天然一致，seed 只影响一采。
-- 分两次提交：一采会重算，`12.seed` 必须回填，否则二采内容变化。
+- **投产默认走 `templates/h3_pass1.json`（0.7MP 一采直出）**：不使用 `BlockSparseAttention (sol-attn)` 稀疏注意力，避免 2–4s 运动镜头网格纹理；稳定支持 `≤ 8s / 192 帧`。
+- **仅 `> 8s` 长镜头切 `--pass2`（`templates/h3_pass2.json`）**：同一提交内二采复用一采 latent（`23 ← 13.denoised_output`），含时间分块防 OOM。
 
 ## 错误原文对照
 
@@ -70,10 +66,11 @@ agent 侧超时建议：生图 600s，一采 900s，二采 1800s。
 
 ## 模板与工作流的差异（不要"修回去"）
 
-- 模板不含任何 `SetNode/GetNode/Reroute/Note/Label/Fast Bypasser/忽略多组孤海` —— 这些是前端虚拟节点，API 里不存在。
-- 模板不含 `5507 Power Lora Loader`、`129 ModelPreviewOverrideKJ`、`5497 VRAM_Debug`、`120 VideoCompareSlider`。
-- `6` 的 `prompt` 前缀（`For the target video, at 0.00 seconds…` 或 `subject_definitions:`）必须整段保留，删掉会失去参考图指令。
-- `6` 的 width/height/length widget 值是死值，实际由 `8` 和 `40` 的连线决定。
+- 模板不含任何 `SetNode/GetNode/Reroute/Note/Label/忽略多组孤海` —— 这些是前端虚拟节点，API 里不存在。
+- 模板中 `65/78/79` 三个 LoRA（`MysticXXX` / `Singularity v2` / `pika_h3_flex`）**已启用**；仅旁路未使用的 `80`、旧 `91~96` `VHS_VideoCombine` 多文件保存，以及 `204` `RelayVSR Video Upscaler`。
+- 默认一采模板 `h3_pass1.json` 已故意移除 `8`（`BlockSparseAttention`），不要加回稀疏注意力。
+- `9` 的 `prompt` 前缀（`For the target video, at 0.00 seconds…` 或 `subject_definitions:`）必须整段保留，删掉会失去参考图指令；`ref_image_size` 保持 `"match"`。
+- `9` 的 width/height/length widget 值是死值，实际由 `12` 和 `66` 的连线决定。
 
 ## 输入目标准路径
 
@@ -81,7 +78,8 @@ agent 侧超时建议：生图 600s，一采 900s，二采 1800s。
 
 ## 产物路径
 
-- `D:\ComfyUI_windows_portable\ComfyUI\output\<filename_prefix>_00001-audio.mp4`（VHS 会同时写 `-audio.mp4`、无声 `.mp4`、预览 `.png`）
+- 默认一采（`115/116` `SaveVideo`）：`D:\ComfyUI_windows_portable\ComfyUI\output\<filename_prefix>_00001_.mp4`（单文件含音轨）
+- 备选二采（`113/114` `SaveVideo`）：`<filename_prefix>_00001_.mov`（`mov / prores`）
 - `GET /history/<prompt_id>` 的 `outputs.*[].fullpath` 是最可靠的取值方式
 - 图片（SaveImage）**没有** `fullpath`，只有 `filename` + `subfolder`。设 `COMFY_OUTPUT=D:/ComfyUI_windows_portable/ComfyUI/output`，`comfy_run.mjs` 才会打印绝对路径；否则打印 `subfolder/filename`。
 
@@ -120,13 +118,14 @@ python_embeded\python.exe -s ComfyUI\main.py
 | `COMFY_OUTPUT` | `D:/ComfyUI_windows_portable/ComfyUI/output` | 产物根目录（图片没有 fullpath 时靠它拼绝对路径） |
 | `COMFY_FFMPEG` | `python_embeded\…\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe` | 抽帧与元数据读取 |
 
-## MOSS 文生图
+## MOSS 文生图（Moody Moss V5 Spectrum 1080p）
 
-| 项 | 实测值 |
+| 项 | 实测值（2026-11-28） |
 |---|---|
-| 分辨率 | 1376×768（16:9，EmptyFlux2Latent 默认）；竖构图 768×1376 |
-| 采样 | er_sde / simple / 30 步 / cfg 3.5 / denoise 1 |
-| 耗时 | **55s/张**（1376×768，模型已热） |
-| 连续出图 | 2 张无 OOM；换尺寸不重建模型 |
-| 模型 | `moss_image_sft_int8_convrot` + `qwen3.5_9b_int8_convrot` + `flux2-vae` + LoRA `KOOK-MOSS-SFT-观澜` |
+| 分辨率 | 基础 `1280×720` → 1.5× 二采 **`1920×1088`**（横构图默认，32 对齐）；竖构图 `720×1280` → **`1088×1920`** |
+| 采样 | 一采 `er_sde / simple / cfg 3 / 18 步 (0→15)` → `LatentUpscaleBy (bicubic 1.5×)` → 二采 `er_sde / simple / cfg 3 / 25 步 (5→25)`，二采种子自动 `seed - 7` |
+| 加速 | `ModelAttentionBackend (comfy kitchen attention)` + `SpectrumMOSSImageAdaptive` + `ModelSamplingAuraFlow (shift=5)` |
+| 耗时 | **70.1s**（`--free` 冷启动含加载模型）；**65.1s/张**（模型已热） |
+| 连续出图 | 横屏 `1920×1088` + 竖屏 `1088×1920` 连跑 2 张无 OOM，换尺寸不重建模型 |
+| 模型 | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8` + `qwen3.5_9b_int8_convrot` + `flux2-vae`（不挂 LoRA，不走 4K SeedVR2） |
 | 身份一致性 | 同角色换装不要重 T2I，改走 Qwen 多图编辑（§4） |

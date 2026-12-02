@@ -1,6 +1,6 @@
 # comfyui-drama-pipeline
 
-用本地 ComfyUI 的 **REST API** 把 AI 短剧从设定文档跑到可审片成片：资产定妆照（MOSS 文生图）→ 关键帧母图（Qwen 多图编辑）→ 分镜视频（MiniMax H3 一采预览 + 二采高清）→ 提交校验 → 批量执行 → 总装（画幅/底噪/响度/EDL）。
+用本地 ComfyUI 的 **REST API** 把 AI 短剧从设定文档跑到可审片成片：资产定妆照（MOSS 文生图）→ 关键帧母图（Qwen 多图编辑）→ 分镜视频（MiniMax H3 默认 0.7MP 一采 + RTX VSR 2× 直出，≤8s；长镜头备选二采）→ 提交校验 → 批量执行 → 总装（画幅/底噪/响度/EDL）。
 
 面向 agent 自动化，不依赖手动点画布。
 
@@ -12,7 +12,7 @@
 - **可批量**：`batch.mjs` 用外部 plan 跑整批，支持 `t2i` / `image` / `video` / `tail`，断点续跑、逐镜校验。
 - **可总装**：`assemble.mjs` 按 plan 拼片，统一画幅、尾帧去重、淡入淡出、底噪、响度归一、输出 CMX3600 EDL。
 - **可体检**：`doctor.mjs` 一条命令查 Node / ffmpeg / 节点类 / 模型。
-- **实测**：RTX 5060 Laptop 8GB / ComfyUI 0.46.2；MOSS 1376×768 = 55s，Qwen 四图 1376×768 = 188s，H3 243 帧两采 = 682s，无 OOM。
+- **实测**：RTX 5060 Laptop 8GB / ComfyUI 0.46.x；Moody Moss 1080p（`1920×1088` 两采）= 65s（热）/ 70s（冷），Qwen 四图 1376×768 = 188s，H3 0.7MP 一采 192 帧（8s）= 586s，H3 二采 243 帧 = 682s，无 OOM。
 
 ## 要求
 
@@ -27,14 +27,14 @@
 # 2. 体检
 node scripts/doctor.mjs
 # 3. 自检：应失败并提示占位符未填
-node scripts/check_graph.mjs templates/h3_pass2.json
+node scripts/check_graph.mjs templates/h3_pass1.json
 ```
 
 ## 快速开始（四条产线）
 
 ```bash
-# A. 资产定妆照（MOSS 文生图）
-cp templates/moss_t2i.json ch01.json      # 改 1.text / 13.seed / 15.width,height / 49.filename_prefix
+# A. 资产定妆照（Moody Moss V5 Spectrum 1080p 文生图）
+cp templates/moss_t2i.json ch01.json      # 改 627.text / 649.seed / 698.width,height（基础尺寸×1.5）/ 732.filename_prefix
 node scripts/check_graph.mjs ch01.json
 node scripts/comfy_run.mjs ch01.json --timeout 300
 
@@ -43,11 +43,11 @@ cp templates/qwen_edit.json kf.json       # 改 83.value / 54,127,129,141.image 
 node scripts/check_graph.mjs kf.json --images 4
 node scripts/comfy_run.mjs kf.json --timeout 600
 
-# C. 分镜视频（H3 一采 + 二采）
-cp templates/h3_pass2.json final.json     # 改 6.prompt / 17.value / 12.seed / 24,15,123.image
-node scripts/check_graph.mjs final.json --pictures 3 --frames 243
-node scripts/comfy_run.mjs final.json --timeout 1800
-node scripts/verify_output.mjs out.mp4 --frames 243 --audio --width 1216 --height 704
+# C. 分镜视频（H3 默认 0.7MP 一采 + RTX VSR 2× 直出，≤8s / 192 帧）
+cp templates/h3_pass1.json shot.json       # 改 9.prompt / 67.value / 15.seed / 57,206,209.image / 116.filename_prefix
+node scripts/check_graph.mjs shot.json --pictures 3 --frames 192
+node scripts/comfy_run.mjs shot.json --timeout 900
+node scripts/verify_output.mjs out.mp4 --frames 192 --audio --width 1280 --height 2304
 
 # D. 总装
 node scripts/assemble.mjs assemble_plan.json --dry   # 先看时间轴
@@ -64,15 +64,15 @@ node scripts/batch.mjs plan.json --assets ./assets --prefix EP01
 
 ## 分辨率说明
 
-生成端一采 608×352、二采 1216×704。总装三档：
+生成端默认 0.7MP 一采（`640×1152` / `1152×640`）经内置 `RTXVideoSuperResolution` 2× 直出：竖屏 **`1280×2304`**、横屏 **`2304×1280`**（上限 8s / 192 帧；`>8s` 长镜头切 `--pass2` 跑一采 `352×608` → 二采 `704×1216`）。总装三档：
 
 | mode | 行为 | 用途 |
 |---|---|---|
 | `native` | 保持源码尺寸，不放大 | 交付/送审，最干净 |
-| `fit` | 等比放进 1920×1080，补黑边 | 统一工程（默认） |
+| `fit` | 等比放进 1920×1080，补黑边 | 统一工程（默认，仅下采样不放大） |
 | `crop` | 填满 1920×1080，裁约 3% 边缘 | 必须满屏 |
 
-704p 放大到 1080p **不会增加细节**。要真细节，先跑 SeedVR2 再总装。
+成片已由内置 RTX VSR 完成 2× 超分，后续总装无需再做放大。
 
 ## 环境变量
 
@@ -91,13 +91,13 @@ node scripts/batch.mjs plan.json --assets ./assets --prefix EP01
 |---|---|
 | `SKILL.md` | 执行规范：体检、每镜执行链、字段表、质检门禁、总装、排错 |
 | `INSTALL.md` | 新机器安装与验收 |
-| `templates/moss_t2i.json` | 11 节点，MOSS 文生图（定妆照/场景/道具） |
+| `templates/moss_t2i.json` | 17 节点，Moody Moss V5 Spectrum 文生图（1080p 两采，定妆照/场景/道具） |
 | `templates/qwen_edit.json` | 24 节点，Qwen 多参考图编辑（母图） |
-| `templates/h3_pass1.json` | 25 节点，H3 一采 |
-| `templates/h3_pass2.json` | 36 节点，一采 + 二采（含时间分块） |
+| `templates/h3_pass1.json` | 27 节点，**默认** H3 0.7MP 一采 + RTX VSR 2× 直出（≤8s，1280×2304 MP4） |
+| `templates/h3_pass2.json` | 34 节点，**备选**一采 + 二采分块直出（>8s 长镜头用） |
 | `scripts/doctor.mjs` | 环境体检 |
 | `scripts/check_graph.mjs` | 提交前校验 |
-| `scripts/comfy_run.mjs` | 提交 / 轮询 / 报错 / 记账 |
+| `scripts/comfy_run.mjs` | 提交 / 轮询 / 报错 / 记账（结束自动 `/free`） |
 | `scripts/verify_output.mjs` | 产物校验 |
 | `scripts/batch.mjs` | 批量执行（plan 驱动） |
 | `scripts/assemble.mjs` | 总装（画幅/底噪/响度/EDL） |

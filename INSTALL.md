@@ -21,9 +21,11 @@
 | `comfyui-vrgamedevgirl` | `MiniMaxH3ReferenceToVideo`、`MMH3UltimateUpscale`、`MMH3TemporalSplitParams`、`MinimaxH3LatentUpscaler3D`、`BlockSparseAttention`、`ModelAttentionBackend`、`MiniMaxH3SigmaShift`、`LTXVSeparateAVLatent`、`LTXVConcatAVLatent`、`QwenImage21Cache` |
 | `ComfyUI-VideoHelperSuite` | `VHS_VideoCombine` |
 | `rgthree-comfy` | `Seed (rgthree)` |
+| `comfyui-spectrum-moss` | `SpectrumMOSSImageAdaptive` |
+| `ComfyUI_essentials` | `SimpleMath+` |
 | MiniMax H3 支持包（你装的那个 H3 运行库） | `MiniMaxH3` 模型加载相关 |
 
-核心类（`UNETLoader`、`CLIPLoader`、`VAELoader`、`KSampler`、`SaveImage`、`EmptyFlux2LatentImage`、`SkipLayerGuidanceDiTSimple`…）随 ComfyUI 自带。
+核心类（`UNETLoader`、`CLIPLoader`、`VAELoader`、`KSamplerAdvanced`、`LatentUpscaleBy`、`ModelSamplingAuraFlow`、`SaveImage`、`EmptyFlux2LatentImage`…）随 ComfyUI 自带。
 
 装完重启 ComfyUI，跑 `doctor` 看 `缺节点类` 是否为空。
 
@@ -33,10 +35,10 @@
 
 | 目录 | 文件 |
 |---|---|
-| `diffusion_models` | `moss_image_sft_int8_convrot.safetensors`、`qwen-image-2.1-turbo-int8_convrot.safetensors`、`DasiwaMinimaxH3_dasiwaHybridV2_int8.safetensors` |
+| `diffusion_models` | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8.safetensors`、`Qwen2.1\qwen-image-2.1-turbo-int8_convrot.safetensors`、`Minimax\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors` |
 | `text_encoders` | `qwen3.5_9b_int8_convrot.safetensors`、`qwen3vl_8b_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_int8_convrot.safetensors` |
-| `vae` | `flux2-vae.safetensors`、`qwen_image_2.1_vae_bf16.safetensors`、`minimax_h3_audio_vae_fp32.safetensors`、`minimax_h3_video_vae_fp16.safetensors` |
-| `loras` | `KOOK-MOSS-SFT-观澜.safetensors`、`Qwen2.1 一致性无偏移_GH_V1.0.safetensors`、`Qwen21-bfs_head_v1.1_qwen_2.1.safetensors`、`Qwen21-bfs_body_swap_v1.0_qwen_2.1.safetensors`、`minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors` |
+| `vae` | `flux2-vae.safetensors`、`qwen_image_2.1_vae_bf16.safetensors`、`minimax\minimax_h3_audio_vae_fp32.safetensors`、`minimax\minimax_h3_video_vae_fp16.safetensors` |
+| `loras` | `Qwen2.1 一致性无偏移_GH_V1.0.safetensors`、`Qwen21-bfs_head_v1.1_qwen_2.1.safetensors`、`Qwen21-bfs_body_swap_v1.0_qwen_2.1.safetensors` |
 | `latent_upscale_models` | `minimax_h3_latent_upscaler_3d_fp16.safetensors` |
 
 ## 5. ffmpeg
@@ -76,7 +78,7 @@ node scripts/check_graph.mjs templates/h3_pass2.json   # 应失败：占位符�
 自检**只应报 1 条**，并直接列出要填的字段，例如：
 
 ```
-ERROR 占位符未填: 6.prompt, 15.image, 24.image, 123.image
+ERROR 占位符未填: 9.prompt, 57.image, 206.image, 209.image
 ```
 
 模板**不携带任何示例参考图**——`LoadImage.image` 同样是占位（`REPLACE_WITH_REF1.png`）。真正必需的是参考图**本身**（多图编辑必须接图，I2VA 必须有首帧），但具体文件名由你按本项目填。占位符未填时跳过文件存在性检查；填齐后才逐个校验，缺失会明确报错并要求先 `POST /upload/image` 或拷进 `COMFY_INPUT`。
@@ -94,7 +96,7 @@ ERROR 占位符未填: 6.prompt, 15.image, 24.image, 123.image
 | 现象 | 原因 |
 |---|---|
 | `doctor` 报缺节点类 | 节点包没装 / 没重启 |
-| `doctor` 报缺模型 | 目录放错（unet 放进了 checkpoints）或文件名不一致 |
+| `doctor` 报缺模型 | 目录放错（unet 放进了 checkpoints）或文件名/子目录不一致 |
 | `400 custom_validation_failed` | LoadImage 文件不在 input |
 | `500 Server got itself in trouble` | 提交了画布 JSON，或中文未按 UTF-8 发送 |
-| 二采 OOM | 帧数 > 192 没带 `98` 分块 |
+| 二采 OOM | 帧数 > 192 没带 `34` 分块 |

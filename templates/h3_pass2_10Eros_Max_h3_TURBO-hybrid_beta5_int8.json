@@ -1,0 +1,407 @@
+{
+  "_meta": {
+    "purpose": "10Eros beta5 二采直出（9:16 竖屏 704x1216，mov/prores，3步二采零网格实测配方）",
+    "workflow": "8G工作流最终版.json（SageAttention + Singularity v2 + V10 时间分块升级版）",
+    "model": "Minimax\\10Eros_Max_h3_TURBO-hybrid_beta5_int8.safetensors（已内置混合 Turbo，不挂 65 号 LoRA）",
+    "required_edits": [
+      "9.prompt",
+      "67.value（md 原样秒数）",
+      "15.seed",
+      "57/206/209.image（按需增删 212 作为第 4 张参考图）",
+      "114.filename_prefix",
+      "所有 LoadImage.image：换成本项目参考图文件名"
+    ],
+    "notes": [
+      "Node 1: 10Eros_Max_h3_TURBO-hybrid_beta5_int8.safetensors；已移除 Node 65 Turbo LoRA，Node 5 直接连 Node 1",
+      "Node 5/8 沿用 PathchSageAttentionKJ (auto) + BlockSparseAttention (sol-attn, tau=1.2, 0.2~0.9, 0-2,-1)",
+      "Node 7 shift_video=6 / shift_audio=3，Node 21 euler，Node 22 simple / 8步",
+      "Node 45 二采 3 步 ManualSigmas: 0.4899, 0.3176, 0.1286, 0.0000 + Node 34/31 V10 时间分块 (124/22)"
+    ]
+  },
+  "prompt": {
+    "1": {
+      "class_type": "UNETLoader",
+      "inputs": {
+        "unet_name": "Minimax\\10Eros_Max_h3_TURBO-hybrid_beta5_int8.safetensors",
+        "weight_dtype": "default"
+      }
+    },
+    "2": {
+      "class_type": "CLIPLoader",
+      "inputs": {
+        "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "type": "minimax",
+        "device": "default"
+      }
+    },
+    "3": {
+      "class_type": "VAELoader",
+      "inputs": {
+        "vae_name": "minimax\\minimax_h3_audio_vae_fp32.safetensors"
+      }
+    },
+    "4": {
+      "class_type": "VAELoader",
+      "inputs": {
+        "vae_name": "minimax\\minimax_h3_video_vae_fp16.safetensors"
+      }
+    },
+    "5": {
+      "class_type": "PathchSageAttentionKJ",
+      "inputs": {
+        "model": [
+          "1",
+          0
+        ],
+        "sage_attention": "auto",
+        "allow_compile": false
+      }
+    },
+    "7": {
+      "class_type": "MiniMaxH3SigmaShift",
+      "inputs": {
+        "model": [
+          "5",
+          0
+        ],
+        "shift_video": 6,
+        "shift_audio": 3
+      }
+    },
+    "8": {
+      "class_type": "BlockSparseAttention",
+      "inputs": {
+        "model": [
+          "7",
+          0
+        ],
+        "selection": "sol-attn",
+        "selection.tau": 1.2,
+        "start_percent": 0.2,
+        "end_percent": 0.9,
+        "dense_blocks": "0-2,-1",
+        "min_tokens": 12288,
+        "extra_tokens": 256,
+        "sink_conditioning": "exact_kv_and_rows",
+        "verbose": false
+      }
+    },
+    "9": {
+      "class_type": "MiniMaxH3ReferenceToVideo",
+      "inputs": {
+        "clip": [
+          "2",
+          0
+        ],
+        "vae": [
+          "4",
+          0
+        ],
+        "audio_vae": [
+          "3",
+          0
+        ],
+        "prompt": "REPLACE_WITH_PROMPT",
+        "width": [
+          "12",
+          0
+        ],
+        "height": [
+          "12",
+          1
+        ],
+        "length": [
+          "66",
+          1
+        ],
+        "ref_image_size": "match",
+        "ref_images.ref_image_0": [
+          "57",
+          0
+        ],
+        "ref_images.ref_image_1": [
+          "206",
+          0
+        ],
+        "ref_images.ref_image_2": [
+          "209",
+          0
+        ]
+      }
+    },
+    "12": {
+      "class_type": "ResolutionSelector",
+      "inputs": {
+        "aspect_ratio": "9:16 (Portrait Widescreen)",
+        "megapixels": 0.2,
+        "multiple": 32
+      }
+    },
+    "13": {
+      "class_type": "SamplerCustomAdvanced",
+      "inputs": {
+        "noise": [
+          "19",
+          0
+        ],
+        "guider": [
+          "14",
+          0
+        ],
+        "sampler": [
+          "21",
+          0
+        ],
+        "sigmas": [
+          "22",
+          0
+        ],
+        "latent_image": [
+          "9",
+          1
+        ]
+      }
+    },
+    "14": {
+      "class_type": "BasicGuider",
+      "inputs": {
+        "model": [
+          "8",
+          0
+        ],
+        "conditioning": [
+          "9",
+          0
+        ]
+      }
+    },
+    "15": {
+      "class_type": "Seed (rgthree)",
+      "inputs": {
+        "seed": 20261121001
+      }
+    },
+    "19": {
+      "class_type": "RandomNoise",
+      "inputs": {
+        "noise_seed": [
+          "15",
+          0
+        ]
+      }
+    },
+    "21": {
+      "class_type": "KSamplerSelect",
+      "inputs": {
+        "sampler_name": "euler"
+      }
+    },
+    "22": {
+      "class_type": "BasicScheduler",
+      "inputs": {
+        "model": [
+          "8",
+          0
+        ],
+        "scheduler": "simple",
+        "steps": 8,
+        "denoise": 1
+      }
+    },
+    "23": {
+      "class_type": "LTXVSeparateAVLatent",
+      "inputs": {
+        "av_latent": [
+          "13",
+          1
+        ]
+      }
+    },
+    "29": {
+      "class_type": "MinimaxH3LatentUpscaler3D",
+      "inputs": {
+        "latent": [
+          "23",
+          0
+        ],
+        "model_name": "minimax_h3_latent_upscaler_3d_fp16.safetensors",
+        "mode": "scale by multiplier",
+        "mode.scale": 2,
+        "align": 32,
+        "enable_temporal_chunking": true,
+        "force_unload": true,
+        "device": "cuda",
+        "precision": "fp16"
+      }
+    },
+    "30": {
+      "class_type": "LTXVConcatAVLatent",
+      "inputs": {
+        "video_latent": [
+          "29",
+          0
+        ],
+        "audio_latent": [
+          "23",
+          1
+        ]
+      }
+    },
+    "31": {
+      "class_type": "MMH3SplitUpscale",
+      "inputs": {
+        "model": [
+          "8",
+          0
+        ],
+        "conditioning": [
+          "9",
+          0
+        ],
+        "latent": [
+          "30",
+          0
+        ],
+        "noise": [
+          "19",
+          0
+        ],
+        "sampler": [
+          "21",
+          0
+        ],
+        "sigmas": [
+          "45",
+          0
+        ],
+        "negative": [
+          "40",
+          0
+        ],
+        "temporal_split_param": [
+          "34",
+          0
+        ],
+        "cfg": 1,
+        "seam_polish": "off",
+        "color_match": true
+      }
+    },
+    "34": {
+      "class_type": "MMH3TemporalSplitParamsV10",
+      "inputs": {
+        "chunk_frames": 124,
+        "temporal_overlap_frames": 22,
+        "anchor_strength": 0.999,
+        "motion_anchor_frames": "22",
+        "identity_anchor_frames": 24
+      }
+    },
+    "40": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+        "conditioning": [
+          "9",
+          0
+        ]
+      }
+    },
+    "45": {
+      "class_type": "ManualSigmas",
+      "inputs": {
+        "sigmas": "0.4899, 0.3176, 0.1286, 0.0000"
+      }
+    },
+    "46": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+        "samples": [
+          "31",
+          0
+        ],
+        "vae": [
+          "3",
+          0
+        ]
+      }
+    },
+    "47": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": [
+          "31",
+          0
+        ],
+        "vae": [
+          "4",
+          0
+        ]
+      }
+    },
+    "57": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF1.png"
+      }
+    },
+    "66": {
+      "class_type": "ComfyMathExpression",
+      "inputs": {
+        "expression": "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17",
+        "values.a": [
+          "67",
+          0
+        ]
+      }
+    },
+    "67": {
+      "class_type": "PrimitiveFloat",
+      "inputs": {
+        "value": 8
+      }
+    },
+    "113": {
+      "class_type": "CreateVideo",
+      "inputs": {
+        "images": [
+          "47",
+          0
+        ],
+        "audio": [
+          "46",
+          0
+        ],
+        "fps": 24,
+        "bit_depth": 10,
+        "color_space": "sRGB",
+        "chroma_subsampling": "422",
+        "codec": "none"
+      }
+    },
+    "114": {
+      "class_type": "SaveVideo",
+      "inputs": {
+        "video": [
+          "113",
+          0
+        ],
+        "filename_prefix": "agent_test/P2",
+        "format": "mov",
+        "format.codec": "prores",
+        "codec": "auto"
+      }
+    },
+    "206": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF2.png"
+      }
+    },
+    "209": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF3.png"
+      }
+    }
+  }
+}

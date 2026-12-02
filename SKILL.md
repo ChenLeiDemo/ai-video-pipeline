@@ -1,11 +1,11 @@
 ---
 name: comfyui-drama-pipeline
-description: 用本地 ComfyUI 的 REST API 按分镜文档投产 AI 短剧：Qwen-Image-2.1 多参考图生母图，MiniMax H3 一采预览 + 二采高清（含时间分块）。覆盖体检、校验、提交、轮询、质检门禁、抽帧与归档，已在 RTX 5060 8GB 上实测跑通 10.13s / 243 帧全流程。任何能执行 shell 的 agent 可直接使用。
+description: 用本地 ComfyUI 的 REST API 按分镜文档投产 AI 短剧：Qwen-Image-2.1 多参考图生母图，MiniMax H3 默认 0.7MP 一采 + RTXVideoSuperResolution 2× 直出（1280×2304 / 2304×1280，≤8s / 192 帧），>8s 长镜头备选二采分块。覆盖体检、校验、提交、轮询、质检门禁、抽帧与归档，已在 RTX 5060 8GB 上实测跑通。任何能执行 shell 的 agent 可直接使用。
 ---
 
 # ComfyUI 短剧投产（API 执行版）
 
-驱动本地 ComfyUI 跑两条**已模板化**的 API 图。分镜文档是唯一的内容来源，本技能只管"怎么跑、改哪个字段、怎么验"。
+纯执行层：驱动本地 ComfyUI 按上游 `comfy-production 1.1.0` 导出的投产包（`production-E##/`）串行出片。**上游 `ai-drama-skills` 负责全部前期（大纲/角色/美术/剧本/站位/分镜/投产卡与提示词），本技能不改戏、不改分镜、不重写提示词，只管"怎么跑、怎么验、怎么归档"。**
 
 ## 0. 五条铁律
 
@@ -13,7 +13,7 @@ description: 用本地 ComfyUI 的 REST API 按分镜文档投产 AI 短剧：Qw
 2. **JSON 以 UTF-8 文件发送**（用 `scripts/comfy_run.mjs`），提交前先过 `scripts/check_graph.mjs`。
 3. **串行**：一次一个 prompt，前一个打印"完成"后再提交下一个。
 4. **不改**采样器、CFG、LoRA、模型加载器、分辨率，除非 §7 明确要求。
-5. **节点号必须带工作流前缀**：`Qwen/83`、`H3/83`、`Qwen/125`、`H3/125`。两个工作流有 31 个节点号重复，裸写会改错节点。
+5. **节点号必须带工作流前缀**：`Qwen/67`、`H3/67`、`Qwen/1`、`H3/1`。两个工作流有重复节点号（如 `67` 在 Qwen 是种子、在 H3 是视频秒数），裸写会改错节点。
 
 ## 1. 开工体检（失败就停）
 新机器第一次开工先跑 `node scripts/doctor.mjs`：Node / ffmpeg / 目录 / 节点类 / 模型一次查完。
@@ -26,45 +26,42 @@ curl -s 127.0.0.1:8188/object_info/LoadImage   # image 列表里要有模板中�
 
 - 服务没开：让用户跑 `run_nvidia_gpu.bat`（portable）或启动 Desktop；命令行方式见 `reference/constants.md`。
 - 模板里任何 `LoadImage.image` 不在列表 → `POST /upload/image`（`file=…, type=input`）或复制到 `D:\ComfyUI_windows_portable\ComfyUI\input`。
-- 跨工作流（Qwen → H3）前：`POST /free {"unload_models":true,"free_memory":true}`。实测 3.8GB → 6.9GB。
-- 已知缺失、不要补：`H3-Licon-VBVR-I2V.safetensors`（模板已剔除依赖它的节点）。
+- 跨工作流（Qwen → H3）前可手动 `POST /free {"unload_models":true,"free_memory":true}`（实测 3.8GB → 6.9GB）；`comfy_run.mjs`（未传 `--keep-loaded` 时）与 `batch.mjs` 结束时也会自动执行 `/free` 释放显存。
 
-## 2. 每镜执行链（整片按这个顺序走）
+## 2. 每镜执行链（默认直吃 `comfy-production` 投产包）
 
-对分镜文档里的每个 SEG：
+对上游 `production-E##/` 里的每个 `E##-##/index.md`：
 
-1. 读该段的「第一步」与「第二步」，取三样东西：参考图清单、提示词、秒数。
-2. 需要新角色/场景/道具母稿 → §3；第一步是**生成母图** → §4；是**资产确认/尾帧抽取** → 跳过生图。
-3. 写图 → `check_graph` → `comfy_run` 一采 → 抽帧质检（§8）。
-4. 一采不过：只换 `12.seed`，最多 3 次；超限停机并输出归因。
-5. 一采过：用**同一个 seed** 走二采（§6）；同一提交跑两采时不必回填。
-6. 二采成片质检 → 归档（§9）。
-7. 文档写「从某段抽取尾帧」时：从上一段成片抽末帧（`-sseof -0.3`），作为本段 Picture 1；不重新生图。
+1. **备资产母稿（仅首次）**：新角色/场景/道具母稿走 §3（MOSS 文生图），**出图后必须先过 §8 资产图严格质检，不合格重抽，禁止带病入库**，定稿命名为 `<编号>.png`（如 `S04.png`、`C01.png`）。
+2. **默认 0.7MP 一采 + RTX VSR 2× 直出 Ref2VA 视频**：直接用 `scripts/batch.mjs --production-dir <DIR> --assets <ASSETS>` 读取 `E##-##/index.md` 的喂图清单、秒数/帧数与提示词，默认走 `templates/h3_pass1.json` 一采 + `201 RTXVideoSuperResolution` 2× 直出（`1280×2304` 竖屏 / `2304×1280` 横屏，上限 `8s / 192 帧`，§5/§6），**无需逐镜先跑 Qwen 生关键帧**；仅当镜头 `> 8s`（`> 192 帧`）时加 `--pass2` 切回 `templates/h3_pass2.json`。
+3. **可选锚图（仅少数段）**：仅当投产卡显式指定 `anchorFrame`（或同角色换装/局部修复）时，才按 §4 跑 Qwen 多图编辑并过 §8 关键帧质检。
+4. **质检与归档**：成片自动过 `verify_output`（时长/帧数/音轨）并抽帧质检（§8）；不通过只换 `15.seed`，最多 3 次；通过即归档进 `E##-##/<id>_p1.mp4`（或二采 `<id>_p2.mov`），由于一采成片已内置 2× VSR 到 `1280×2304`，后续 `assemble-plan.json` 总装只需保持原尺寸或下采样至 1080p，无需再放大（§9）。
+5. **可选尾帧接力**：投产卡声明 `tailFrom` 时，从上游段成片抽末帧（`-sseof -0.2`）作为本段 `Picture 1`。
 
-不要跳步、不要并发、不要为了省时间关掉 `98`。
+不要跳步、不要并发；跑 `--pass2` 长镜头（>192 帧）时不要为了省时间关掉 `34`（V10 时间分块）。
 
-## 3. 资产母稿（MOSS 文生图）
+## 3. 资产母稿（MOSS 文生图：Moody Moss V5 Spectrum 1080p）
 
-角色定妆照、配角、场景空景、道具的**从零生成**走 `templates/moss_t2i.json`。提示词来源是资产库（如 `v3.x_项目总控_大纲与资产提示词库.md`）里该资产的整段代码块——**整段复制，不要缩写**，MOSS 对长描述的执行优于短关键词。
+角色定妆照、配角、场景空景、道具的**从零生成**走 `templates/moss_t2i.json`（基于 `Moody Moss 4k HD Workflow V5 Spectrum (1) (1).json`，保留双阶段 Latent 1.5× 精修与 Spectrum 加速，**已剔除 4K SeedVR2 放大与默认旁路的 Detailer/Skin Contrast 分支**）。提示词来源是资产库（如 `v3.x_项目总控_大纲与资产提示词库.md`）里该资产的整段代码块——**整段复制，不要缩写**，MOSS 对长描述的执行优于短关键词。
 
 | 字段 | 填什么 |
 |---|---|
-| `1.text` | 资产库那一项的完整提示词（中文长段） |
-| `13.seed` | 换卡换整数；同一角色换装时沿用 seed 更稳 |
-| `15.width/height` | 默认 1376×768；竖构图 768×1376 |
-| `49.filename_prefix` | `MOSS/CH-01` 之类 |
+| `627.text` | 资产库那一项的完整提示词（中文/中英长段） |
+| `649.seed` | 换卡换整数（`771` 会自动给二采 `858` 算 `seed - 7`，只改 `649` 即可）；同一角色换装时沿用 seed 更稳 |
+| `698.width/height` | 一采基础尺寸（经 `647` 放大 1.5× 出成图）：默认横屏 `1280×720` → 实出 **`1920×1088`**（32 对齐，进 Qwen 零二次缩放）；竖构图 `720×1280` → 实出 **`1088×1920`** |
+| `732.filename_prefix` | `MOSS/CH-01` 之类 |
 
 ```bash
 node scripts/check_graph.mjs ch01.json
 node scripts/comfy_run.mjs ch01.json --timeout 300
 ```
 
-- 实测：1376×768 / 30 步 = **55s/张**，连跑 2 张无 OOM。
-- 负面提示词用模板里的英文串，不要改中文。
+- 实测：一采 `1280×720`（15 步）→ Latent 1.5× → 二采 **`1920×1088`**（20 步 + Spectrum 加速）= **65s/张（热模型）/ 70s（冷启动）**，横竖连跑 2 张无 OOM。
+- 负面提示词用模板 `859.text` 里的英文串，不要改中文。
 - **身份一致性**：同一角色的新造型优先「已有母稿 + Qwen 多图编辑」（§4），不要重新 T2I，否则脸会变。
-- 生成的 PNG 在 `output/MOSS/`，确认后再放进 ComfyUI input 供后续参考图使用。
+- 生成的 PNG 在 `output/MOSS/`，**必须逐张用看图工具按 §8 做严格质检（人物造型、身体构造、场景/道具布局合理性、三视图一致性），确认全部合格后再放进 ComfyUI input**；有硬伤必须换 seed 重抽或先修再入库，严禁带病资产污染后续关键帧。
 
-## 4. 生图（Qwen 母图）
+## 4. 可选锚图与换装（Qwen 多图编辑，仅 `anchorFrame` / 换装时用）
 
 复制 `templates/qwen_edit.json` 到工作目录，只改这几处：
 
@@ -84,63 +81,55 @@ node scripts/comfy_run.mjs kf.json --timeout 600
 
 实测：4 图 1376×768 = 187s；1 图 672×384 = 20s。参考图少于提示词里的 `<imageN>` **不会报错**，会退化成纯文字生成——`check_graph` 就是拦这个。
 
-## 5. 一采（H3 预览）
+## 5. 视频生成（H3 0.7MP 一采直出，默认主流程）
 
-`templates/h3_pass1.json`，只改：
+基于 `H3_hybrid_b25-49_单采_三LoRA.json`（`Minimax\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8` + 节点 `65/78/79` 串联三 LoRA：`MysticXXX_MMH3-V5-ref2va (0.5)` + `minimax_h3_singularity_v2_lora_avg_rank_351_bf16 (0.5)` + `pika_h3_flex_ref2va_v1_bf16 (1.0)` + 节点 `5` `ModelAttentionBackend (comfy kitchen attention)`，已移除 `BlockSparseAttention` 避免运动网格纹理），投产默认走 `templates/h3_pass1.json` 一采直出；只改这几处：
 
 | 字段 | 填什么 |
 |---|---|
-| `6.prompt` | 文档「视频生成提示词」整段（含首行 `<Picture 1>…` 或 `subject_definitions:`） |
-| `17.value` | 文档秒数原样（5.17 / 8 / 10.13），**不要四舍五入** |
-| `12.seed` | 整数，自己生成；不要用 -1 |
-| `24/15/123.image` | Picture 1/2/3 对应文件（现为 `REPLACE_WITH_REF*` 占位）；只用 1 张就删掉 `ref_images.ref_image_1/2` 与对应 LoadImage |
-| `126.filename_prefix` | `EP01/SEG05_p1` |
+| `9.prompt` | 文档「视频生成提示词」整段（含首行 `<Picture 1>…` 或 `subject_definitions:`；不要写入 `Audio gate`/`Dialogue format`/`No human voice` 等元指令，以免被当台词念出） |
+| `67.value` | 文档秒数原样（如 `5` / `6` / `8`，一采上限 **`8s / 192 帧`**），**不要四舍五入**；`>8s` 长镜头改走 `templates/h3_pass2.json` |
+| `15.seed` | 整数，自己生成；不要用 -1 |
+| `57/206/209.image` | Picture 1/2/3 对应文件（现为 `REPLACE_WITH_REF*` 占位）；只用 1 张就删掉 `ref_images.ref_image_1/2` 与对应 LoadImage；需第 4~8 张则补 `212..216` 连到 `9.ref_images.ref_image_3..7` |
+| `116.filename_prefix` | `EP01/SEG05_p1`（若改跑备选 `h3_pass2.json`，则改 `114.filename_prefix`） |
 
-帧数不用算：`40` 的公式自动出 `17k+5`（10.13 → 243）。`6` 的 width/height/length 由连线决定，widget 里的 1344/768 是死值。
+帧数不用算：`66` 的公式自动出 `17k+5`（8 → 192）。`9` 的 width/height/length 由连线决定，`9.ref_image_size` 保持 `"match"`。
 
-```bash
-node scripts/check_graph.mjs p1.json --pictures 3 --frames 243
-node scripts/comfy_run.mjs p1.json --timeout 900
-```
+## 6. 一采内置 VSR 超分与备选二采
 
-实测：124 帧 95s；243 帧约 180s。
+`templates/h3_pass1.json`（默认主流程）：单阶段 `er_sde / simple` 6 步、`shift_video=6 / shift_audio=3`、`12.megapixels=0.7`（采样 `640×1152` 竖屏 / `1152×640` 横屏）→ `201` **`RTXVideoSuperResolution`（2× `ULTRA`）** → `115` `CreateVideo` + `116` `SaveVideo`（`mp4 / h264` 单文件直出，默认 9:16 **`1280×2304`**、横屏 **`2304×1280`**、24fps + 音轨）。
 
-## 6. 二采（高清成片）
-
-`templates/h3_pass2.json`：一次提交跑完一采 + 二采，`126` 与 `114` 两个 VHS 都写文件。
-
-- **帧数 > 192 必须保留 `98`**（时间分块 153/17）。243 帧分 2 块采样；二采阶段实测最低只剩 970MB，关掉后大概率 OOM。
-- **分两次跑时**，`12.seed` 必须回填上一采成功的值，否则二采重算的 latent 不同、成片会变。
-- `151=2` 是二采倍数；`118` 里显示的 1.5 被连线覆盖，不要改。
-- 二采 sigmas 用 `338`（原工作流子图「二采步数选择」的 4 步预设），不是数字步数，也没有 Node 5496 可改。
+- **总装无需再放大**：内置 VSR 2× 后成片分辨率已高于 1080p，总装阶段（`assemble.mjs`）直接 `native` 保留或 `fit`/`crop` 下采样到 1080p 即可。
+- **一采时长上限为 `8s / 192 帧`**（RTX 5060 8GB 实测 `124f` 含 VSR 2× 全程仅 `285.4s`；`192f` 一采耗时约 `585.8s`）。分镜尽量控制在 ≤ 6–8s 内。
+- **`9.ref_image_size` 保持 `"match"`**：实测改为 `"max"` 会将 8s 一采拖慢到 `841.0s`（显存仅剩 `~100 MB`），且画质无明显提升。
+- **备选二采（仅 `> 8s` 长镜头）**：使用 `templates/h3_pass2.json`（同款 `hybrid_b25-49 + 三LoRA` 与 `comfy kitchen attention`，叠加节点 `8` `BlockSparseAttention (sol-attn)` + `29` 3D 2× 放大 + `34` `MMH3TemporalSplitParamsV10` (`124/22/0.999`) + `31/45` 4 步二采，`0.2MP → 704×1216`，输出节点 `114` `mov/prores`）。**帧数 > 192 跑二采时必须保留 `34`**，否则大概率 OOM。
 
 ```bash
-node scripts/check_graph.mjs final.json --pictures 3 --frames 243
-node scripts/comfy_run.mjs final.json --timeout 1800
+node scripts/check_graph.mjs shot.json --pictures 3 --frames 192
+node scripts/comfy_run.mjs shot.json --timeout 900
 ```
-
-实测：243 帧全流程 682s，成片 1216×704、24fps、h264+aac。
 
 ## 7. 需要改分辨率时
 
-- 换算：`8.megapixels=0.2` → 608×352；×2 → 1216×704。
-- 要文档里的 1344×768：`8.megapixels ≈ 0.26`（672×384）。同时把 `98.chunk_length` 从 153 降到 121。
-- 其它分辨率相关字段不要动。
-- 1216×704 放大到 1080p **不会增加细节**：审片用 `fit` 即可，交付要真细节就先跑 SeedVR2 再总装，或直接用 `native` 交付 1216×704。
+- **默认一采 + VSR 2×（`h3_pass1.json`）**：`12.megapixels=0.7` 采样（`640×1152` / `1152×640`）经 `201 RTXVideoSuperResolution`（2×）直出竖屏 **`1280×2304`**（横屏 **`2304×1280`**），RTX 5060 8GB 下 ≤8s / 192 帧稳态。
+- **备选二采（`h3_pass2.json`）**：`12.megapixels=0.2` → 一采 `352×608` × 2 → **`704×1216`**（横屏 **`1216×704`**），适合 >8s 长镜头。
+- 其它分辨率相关字段不要动；总装阶段用 `fit`/`crop` 统一到 1080p（下采样）或 `native` 原尺寸交付。
 
-## 8. 质检门禁
+## 8. 质检门禁（资产母稿与关键帧均强制执行）
 
-判定顺序固定，不要先看"好不好看"：
+判定顺序固定，**先过硬伤门禁，不准只看“大致对味”就放行**；所有出图（**包括前期资产母稿 §3 和后续根据资产图生成的关键帧 §4**）出图后都必须逐张实际看图检查，未全项通过**一律重抽**，严禁带着缺陷进下游：
 
-1. **把提示词拆成可核对项**：场景与机位/景别、主体数量与左右站位、每个人物的面部/发型/服装/标志物、道具的位置与朝向、光色与时间、构图留白与裁切。
+1. **把提示词与设定板拆成可核对项**，逐张必查四大重点质检点：
+   - **人物造型与配饰连接**：脸型五官、发型、服装款式/颜色/叠穿、随身配饰（位置/左右/连接方式）须与设定板及提示词一致；重点严查配饰穿插进皮肤或耳孔、三视图左右矛盾（带硬伤的资产母稿必须先修再进关键帧）。
+   - **身体构造与逐指清点**：手部特写与持物镜头**必须逐根清点指头与指节**，严查残缺指、融合粘连指、多指、悬空手、反关节、远景五官崩坏；持物左右手须与提示词及前后镜动作连戏。
+   - **建筑几何与空间合理性**：门框/门板、窗框、桌椅、墙角等硬质结构**不得出现歪斜扭曲变形**；透视比例、左右站位锁、光线方向、时段天气（如雪前无雪）须合理；**密集/背景小字（如挂历格子、合同正文等 AI 通病伪字）可接受，不因此打回**，仅核心特写剧情大字（如手机屏温度/招牌主字）需准确可读。
+   - **提示词逐条兑现**：场景/机位/景别/主体数/动作状态每一条都能在图里找到对应，缺项即不合格，与画质好坏无关。
 2. **逐项判定**，只写"符合"或"偏离（差在哪）"，不写形容词。
-3. 提示词里写到的每一条都要能在图里找到对应，没做到即不合格，与画质无关。
-4. 技术缺陷（多指、悬空手、面部崩解、画面内文字糊化）另列，一并计入不合格。
-5. 结果按 `段号 | 项目 | 符合/偏离 | 差异` 记到 ledger 旁边；重抽只改 seed，提示词结构问题才改词。
+3. **资产图门禁（§3）**：若设定板本身存在造型或构造硬伤（如三视图左右翻转、配饰插进身体、场景误出积雪/错位），**必须重抽或先局部修复后再放行**；不能把带缺陷的资产母稿直接喂给 Qwen 出关键帧。
+4. **关键帧门禁（§4）**：每张关键帧都要对照设定板与本镜提示词看图过审；不合格立即换 `67.noise_seed` 重抽（最多 4 次），超限停机输出归因（提示词歧义改词、资产图缺陷修资产、参考图不足补图），**未过审前禁止启动 H3 视频生成**。
+5. 结果按 `段号/资产 | 核对项 | 符合/偏离 | 差异` 记到 ledger 旁边。
 
-- **生图**：以提示词为唯一基准；最多 4 次。超限停机出归因：是提示词歧义就改词，是参考图不足就补图，不要盲目加抽。
-- **一采**：抽 1fps 网格 + 切点前后 0.2s。先核动作/走位/台词口型是否按提示词发生，再看手部完整度、面部崩解、画外人声错嘴。最多 3 次。
-- **二采**：只在一采确认后跑；二采继承一采 latent，不能当新抽卡用。
+- **视频（一采直出 / 备选二采）**：抽 1fps 网格 + 切点前后 0.2s。先核动作/走位/台词口型是否按提示词发生，再看手部完整度、面部崩解、画外人声错嘴。不通过只换 `15.seed`，最多 3 次。
 
 抽帧（系统 PATH 里没有 ffmpeg）：
 
@@ -151,9 +140,8 @@ FF="D:\ComfyUI_windows_portable\python_embeded\Lib\site-packages\imageio_ffmpeg\
 ```
 
 ## 9. 归档
-
 - 产物路径取 `comfy_run.mjs` 打印的 fullpath（或 `GET /history/<id>`）。
-- 命名：`<集>_<段>_KF-<号>.png`、`<集>_<段>_p1_seed<seed>.mp4`、`<集>_<段>_final.mp4`。
+- 命名：`<集>_<段>_KF-<号>.png`、`<集>_<段>_p1_<序号>.mp4`（备选二采为 `_p2_<序号>.mov`，或经总装输出 `EPxx.mp4`）。
 - 每次运行自动记账到 `comfy_runs.jsonl`（cwd），含 prompt_id、耗时、seed、产物。
 
 整片总装用 `scripts/assemble.mjs`（plan 驱动）：
@@ -161,7 +149,7 @@ FF="D:\ComfyUI_windows_portable\python_embeded\Lib\site-packages\imageio_ffmpeg\
 ```json
 {
   "clips": [
-    {"id": "SEG-01", "file": "…/SEG-01_p2_00001-audio.mp4"},
+    {"id": "SEG-01", "file": "…/SEG-01_p1_00001_.mp4"},
     {"id": "SEG-07", "file": "…", "trimTail": 7},
     {"id": "POST-01", "file": "…", "tailBlurFrames": 3},
     {"id": "SEG-11", "file": "…", "noFadeOut": true},
@@ -191,18 +179,18 @@ node scripts/assemble.mjs plan.json         # 实际总装（--reuse 复用已�
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 400 + `node_errors` | LoadImage/VHS 指向的文件不在 input | 上传或复制，再提交 |
+| 400 + `node_errors` | LoadImage/SaveVideo 指向的文件或模型不在目录 | 上传/复制参考图，或核对模型子目录名 |
 | 500 `Server got itself in trouble` | 提交了画布 JSON，或中文未按 UTF-8 发送 | 用模板 + runner |
-| `execution_error` / OOM | >192 帧没带 `98`，或调高了分辨率 | 恢复 `98`、降 `chunk_length`、`/free` |
-| 出图像纯文字生成 | `<imageN>` 多于实际连线 | 补齐 `image_0N` 或删掉多余引用 |
+| `execution_error` / OOM | 单采超过 8s/192 帧未切 `--pass2`，或二采 >192 帧缺 `34` | ≤8s 用一采，>8s 加 `--pass2` 并保留 `34`、`/free` |
+| 出图像纯文字生成 | `<imageN>`/`<Picture N>` 多于实际连线 | 补齐连线或删掉多余引用 |
 | 成片时长不对 | 秒数被四舍五入（5.2 → 141 帧） | 传文档原值（5.17 → 124 帧） |
 
 ## 11. 不要做的
 
 - 不要提交 UI 画布 JSON，不要试图"点开关"。
-- 不要加回 `5507 Power Lora Loader`（依赖缺失 LoRA）。
+- 不要随意拆掉模板中已启用的三 LoRA 链（`65/78/79`）；一采模板不要加回 `Node 8`（`BlockSparseAttention`，会引入运动网格纹理），也不要启用已旁路的 `204` RelayVSR。
 - Qwen：不要碰 `34/35`（提示词优化器，与主链无关）、不要改 `354/355/356` 三个 LoRA。
-- 不要给 `12` 填 -1：API 只认字面值，随机由 agent 自己生成。
+- 不要给 `15`（或 Qwen `67`）填 -1：API 只认字面值，随机由 agent 自己生成。
 
 ## 12. 给其它 agent 的接入说明
 
@@ -213,24 +201,37 @@ node scripts/assemble.mjs plan.json         # 实际总装（--reuse 复用已�
 - 分镜文档由调用方指定（示例：`<项目>/v3.x_EPxx_场面调度_剧本与投产分镜.md`）；换集只换这一个路径。
 - 机器相关路径、启动命令、实测常量都在 `reference/constants.md`，换机器只改那一处。
 - 路径用环境变量覆盖，不改代码：`COMFY_BASE`、`COMFY_INPUT`、`COMFY_OUTPUT`、`COMFY_FFMPEG`（默认值见 `reference/constants.md`）。
-- 自检：`node scripts/check_graph.mjs templates/h3_pass2.json` 应当**失败**并列出 `占位符未填: …`，失败即说明脚本在工作。
+- 自检：`node scripts/check_graph.mjs templates/h3_pass1.json` 应当**失败**并列出 `占位符未填: …`，失败即说明脚本在工作。
 
-## 13. 批量与校验（多镜时用）
+## 13. 批量与校验（直接执行 `comfy-production 1.1.0` 投产包）
 
-`scripts/batch.mjs` 用一份外部 plan 跑整批：断点续跑、尾帧接力、产物校验都内置。**plan 由 agent 读文档后生成**，不写进代码，所以换集只改 plan。
+`scripts/batch.mjs` 支持直接消费上游 `comfy-production` 导出的投产包目录（`production-E01/`，内含 `E01-xx/index.md`），内置：自动解析喂图清单（1～8 张）与秒数/帧数/提示词、**默认走 `h3_pass1.json` 一采直出**（>8s 可加 `--pass2` 切回二采）、断点续跑（跳过已产出段）、产物校验（时长/帧数/音轨）、以及自动归档回对应 `E01-xx/` 目录。
+
+```bash
+# 先 dry-run 核对全部段卡、参考图与跳过状态
+node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --dry
+
+# 跑指定几段（自动跳过已归档的段）
+node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --only E01-03,E01-04
+
+# 跑整集（默认一采；若含 >8s 长镜头需要走二采则加 --pass2）
+node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --prefix EP01
+```
+
+也保留兼容外部 `plan.json` 模式（用于混合母图/尾帧接力场景）：
 
 ```json
 {"jobs":[{
   "id": "EP01_SEG05",
   "seed": 20261121805,
   "image": {"prompt": "…", "refs": ["SC-01.png","CH-01.png"], "width": 1376, "height": 768},
-  "video": {"prompt": "…", "seconds": 10.13, "refs": ["@kf","CH-01.png","CH-05A.png"]},
+  "video": {"prompt": "…", "seconds": 8, "refs": ["@kf","CH-01.png","CH-05A.png"]},
   "tail": "EP01_SEG07"
 }]}
 ```
 
 - `@kf` = 本镜刚生成的母图；`@tail` = `tail` 指定那段的末帧。其余 refs 是文件名（在 `--assets` 或 input 里找）或绝对路径。
-- 已有 `<prefix>/<id>_p2_*` 就跳过，`--force` 才重跑。
+- 已有 `<prefix>/<id>_p1_*`（或 `--pass2` 下 `<prefix>/<id>_p2_*`）或归档视频就跳过，`--force` 才重跑。
 - 母图校验尺寸，成片校验音轨/时长/帧数，不达标立即中止，不会笑着产出废片。
 
 ```bash
@@ -240,23 +241,23 @@ node scripts/batch.mjs plan.json --assets "D:/ai video/assets" --prefix EP01
 单文件校验：
 
 ```bash
-node scripts/verify_output.mjs out.mp4 --frames 243 --audio --width 1216 --height 704
+node scripts/verify_output.mjs out.mp4 --frames 192 --audio --width 1280 --height 2304
 ```
 
 ## 文件地图
 
-- `templates/moss_t2i.json` — 11 节点，MOSS 文生图（资产定妆照/场景）
+- `templates/moss_t2i.json` — 17 节点，Moody Moss V5 Spectrum 文生图（1080p 双阶段精修，资产定妆照/场景）
 - `templates/qwen_edit.json` — 24 节点，4 参考图编辑
-- `templates/h3_pass1.json` — 25 节点，一采
-- `templates/h3_pass2.json` — 36 节点，一采 + 二采（含分块）
+- `templates/h3_pass1.json` — 27 节点，**默认** 0.7MP 一采 + `RTXVideoSuperResolution` 2× 直出（`1280×2304` / `2304×1280`，`mp4/h264`，≤8s）
+- `templates/h3_pass2.json` — 34 节点，**备选**一采 + 二采分块直出（>8s 长镜头用，另有 4 份 `h3_pass2_*.json` 底模对比模板）
 - `scripts/check_graph.mjs` — 提交前校验（占位符/类/必填/连线/参考图数/帧数/分块/前缀）
-- `scripts/comfy_run.mjs` — 提交/轮询/报错/记账
+- `scripts/comfy_run.mjs` — 提交/轮询/报错/记账（结束自动 `/free`，可用 `--keep-loaded` 关闭）
 - `scripts/verify_output.mjs` — 产物校验（帧数/时长/分辨率/音轨）
 - `scripts/assemble.mjs` — 总装（画幅/淡入淡出/底噪/响度/EDL）
 - `scripts/doctor.mjs` — 环境体检（读 reference/requirements.json）
 - `reference/requirements.json` — 节点类与模型清单（单一事实源）
 - `INSTALL.md` — 新机器安装与验收步骤
-- `scripts/batch.mjs` — 批量执行（plan 驱动、断点续跑、尾帧接力）
+- `scripts/batch.mjs` — 批量执行（默认一采 + 可选 `--pass2`、断点续跑、尾帧接力、结束自动 `/free`）
 - `scripts/probe.mjs` — ffmpeg 元数据读取（被上面两个脚本引用）
 - `reference/nodes.md` — 节点对照与消歧
 - `reference/constants.md` — 路径、启动命令、实测耗时与错误原文

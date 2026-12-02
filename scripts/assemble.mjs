@@ -66,35 +66,44 @@ const timeline = [];
 let total = 0;
 
 console.log(`== 总装 ${plan.clips.length} 段 → ${W}x${H} @${fps} (${mode})`);
-for (const c of plan.clips) {
+for (let idx = 0; idx < plan.clips.length; idx++) {
+  const c = plan.clips[idx];
   if (!fs.existsSync(c.file)) { console.error('缺片段', c.file); process.exit(1); }
   const src = probe(FF, c.file);
   const framesIn = Math.round(src.duration * fps);
   const frames = framesIn - (c.trimTail ?? 0);
-  const dur = frames / fps;
+  // J-Cut：仅对第 2 段起生效；裁掉本段视频头部 jFrames 帧，音频保持完整并提前 jSec 秒叠入前一段尾画（零口型漂移、零总时长漂移）
+  const prevVFrames = idx > 0 ? timeline[idx - 1].frames : 0;
+  const rawJFrames = idx > 0 && Number(c.jCut) > 0 ? Math.round(Number(c.jCut) * fps) : 0;
+  const jFrames = Math.max(0, Math.min(rawJFrames, Math.max(0, prevVFrames - 1), Math.max(0, frames - 1)));
+  const jSec = jFrames / fps;
+  const vFrames = frames - jFrames;
+  const aDur = frames / fps;
   const dst = path.join(build, `${c.id}.mp4`);
   const fadeIn = c.noFadeIn ? '' : `,afade=t=in:st=0:d=${fadeSec}`;
-  const fadeOut = c.noFadeOut ? '' : `,afade=t=out:st=${Math.max(0, dur - fadeSec).toFixed(4)}:d=${fadeSec}`;
+  const fadeOut = c.noFadeOut ? '' : `,afade=t=out:st=${Math.max(0, aDur - fadeSec).toFixed(4)}:d=${fadeSec}`;
   const grade = c.noGrade ? '' : `${grain ? `,noise=alls=${grain}:allf=t+u` : ''}${vignette ? ',vignette=PI/5' : ''}`;
+  const vDur = vFrames / fps;
   const blur = c.tailBlurFrames
-    ? `,boxblur=12:1:enable='gte(t,${Math.max(0, dur - c.tailBlurFrames / fps).toFixed(4)})'`
+    ? `,boxblur=12:1:enable='gte(t,${Math.max(0, vDur - c.tailBlurFrames / fps).toFixed(4)})'`
     : '';
 
-  timeline.push({ id: c.id, frames, start: total });
-  total += frames;
+  timeline.push({ id: c.id, frames: vFrames, aDur, jFrames, jSec, start: total });
+  total += vFrames;
 
   if (!(REUSE && fs.existsSync(dst))) {
-    if (DRY) { console.log(`  [dry] ${c.id} ${framesIn}f → ${frames}f`); }
-    else {
+    if (DRY) {
+      const jTag = jFrames > 0 ? ` (J-Cut -${jSec.toFixed(2)}s / ${jFrames}f)` : '';
+      console.log(`  [dry] ${c.id} ${framesIn}f → ${vFrames}f${jTag}`);
+    } else {
       run(['-y', '-hide_banner', '-loglevel', 'error', '-i', c.file,
-        '-vf', `trim=start_frame=0:end_frame=${frames},setpts=PTS-STARTPTS,fps=${fps},${normFilter(W, H)}${grade}${blur}`,
-        '-af', `atrim=start=0:end=${dur.toFixed(4)},asetpts=PTS-STARTPTS${fadeIn}${fadeOut}`,
+        '-vf', `trim=start_frame=${jFrames}:end_frame=${frames},setpts=PTS-STARTPTS,fps=${fps},${normFilter(W, H)}${grade}${blur}`,
+        '-af', `atrim=start=0:end=${aDur.toFixed(4)},asetpts=PTS-STARTPTS${fadeIn}${fadeOut}`,
         '-r', String(fps), '-c:v', 'libx264', '-crf', crf, '-preset', 'medium', '-pix_fmt', 'yuv420p',
         '-c:a', 'aac', '-b:a', abr, '-ar', '48000', '-ac', '2', dst], `normalize ${c.id}`);
     }
   }
-  if (fs.existsSync(dst)) framesById.set(c.id, Math.round(probe(FF, dst).duration * fps));
-  else framesById.set(c.id, frames);
+  framesById.set(c.id, vFrames);
   parts.push(dst);
 }
 
@@ -128,10 +137,27 @@ if (!(REUSE && fs.existsSync(concatV))) {
     '-r', String(fps), '-c:v', 'libx264', '-crf', crf, '-preset', 'medium', '-pix_fmt', 'yuv420p', concatV], 'concat video');
 }
 
-// 音频拼接
+// 音频拼接（若有任意段启用 J-Cut，则用 adelay + amix 精确对齐时间轴，零音画漂移；否则走高速 concat）
 const concatA = path.join(build, 'concat_a.wav');
-const afilter = parts.map((_, i) => `[${i}:a]asetpts=PTS-STARTPTS,aresample=48000[a${i}]`).join(';')
-  + ';' + parts.map((_, i) => `[a${i}]`).join('') + `concat=n=${parts.length}:v=0:a=1[a]`;
+const hasJCut = timeline.some(t => t.jFrames > 0);
+let afilter;
+if (hasJCut) {
+  const audioEntries = [
+    ...(lead > 0 ? [{ startSec: 0, jSec: 0 }] : []),
+    ...timeline.map(t => ({ startSec: (t.start + leadFrames) / fps, jSec: t.jSec })),
+  ];
+  const chains = audioEntries.map((e, i) => {
+    const delayMs = Math.max(0, Math.round((e.startSec - e.jSec) * 1000));
+    const delay = delayMs > 0 ? `,adelay=${delayMs}|${delayMs}` : '';
+    return `[${i}:a]asetpts=PTS-STARTPTS,aresample=48000${delay}[a${i}]`;
+  });
+  const mixInputs = audioEntries.map((_, i) => `[a${i}]`).join('');
+  afilter = `${chains.join(';')};${mixInputs}amix=inputs=${audioEntries.length}:normalize=0:dropout_transition=0,atrim=start=0:end=${totalSec.toFixed(4)},asetpts=PTS-STARTPTS[a]`;
+  console.log(`  音频模式：J-Cut 声画桥接（${timeline.filter(t => t.jFrames > 0).map(t => `${t.id}:-${t.jSec.toFixed(2)}s`).join(', ')}）`);
+} else {
+  afilter = parts.map((_, i) => `[${i}:a]asetpts=PTS-STARTPTS,aresample=48000[a${i}]`).join(';')
+    + ';' + parts.map((_, i) => `[a${i}]`).join('') + `concat=n=${parts.length}:v=0:a=1[a]`;
+}
 if (!(REUSE && fs.existsSync(concatA))) {
   run(['-y', '-hide_banner', '-loglevel', 'error', ...inputs, '-filter_complex', afilter, '-map', '[a]',
     '-c:a', 'pcm_s16le', concatA], 'concat audio');

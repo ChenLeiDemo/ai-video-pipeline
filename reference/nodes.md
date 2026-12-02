@@ -1,22 +1,19 @@
 # 节点对照与消歧
 
-两个工作流有 **31 个重复节点号**。任何一条指令都必须写成 `Qwen/83` 或 `H3/83`。
+两个工作流有重复节点号。任何一条指令都必须写成 `Qwen/67` 或 `H3/67`。
 
 ## 号重复且含义完全不同（最危险）
 
-| 节点 | Qwen 工作流 | H3 工作流 |
+| 节点 | Qwen 工作流 | H3 工作流（`H3_hybrid_b25-49_单采_三LoRA.json` / 备选二采） |
 |---|---|---|
-| 6 | SetNode（无线变量） | MiniMaxH3ReferenceToVideo（提示词入口） |
-| 17 | CFGGuider | PrimitiveFloat（时长秒数） |
-| 24 | SamplerCustomAdvanced | 加载图像1（Picture 1） |
-| 35 | ComfySwitchNode（提示词优化器开关，值 true=自动） | Fast Groups Bypasser【参考】总开关（Node 36 标题「关了变文生」） |
-| 83 | **PrimitiveStringMultiline（提示词输入）** | **VAEDecodeAudio（音频解码）** |
-| 125 | **TextEncodeQwenImage21GH（图像条件）** | **ModelAttentionBackend（注意力后端）** |
-| 129 | LoadImage（参考图3） | ModelPreviewOverrideKJ（采样预览） |
-| 130 | SetNode | LoadImage（加载图像4） |
-| 139 | SetNode | Fast Bypasser「图片 忽略节点」 |
-| 141 | LoadImage（参考图4） | Fast Bypasser「视频 忽略节点」 |
-| 156 | **忽略多组孤海（参考数量开关）** | **MiniMaxH3SigmaShift** |
+| 1 | UNETLoader（`qwen-image-2.1-turbo`） | UNETLoader（`Minimax\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8`） |
+| 2 | CLIPLoader（`qwen3vl_8b`） | CLIPLoader（`qwen3vl_32b_minimax_h3`） |
+| 3 | VAELoader（`qwen_image_2.1_vae`） | VAELoader（`minimax\minimax_h3_audio_vae_fp32`） |
+| 60 | KSamplerSelect（`euler_ancestral`） | （原画布 PrimitiveStringMultiline 提示词，API 中已直写进 `9.prompt`） |
+| **67** | **RandomNoise（`noise_seed` 生图种子）** | **PrimitiveFloat（视频时长秒数）** |
+| 69 | VAEDecode（生图解码） | （原画布 SetNode，API 已移除） |
+| 70 | SamplerCustomAdvanced | （原画布 SetNode，API 已移除） |
+| 83 | PrimitiveStringMultiline（生图提示词） | （原画布 GetNode，API 已移除） |
 
 ## Qwen 工作流（`YZ金鱼-Qwen_image_2.1-超强多合一.json`）
 
@@ -40,61 +37,52 @@
 
 参考图数量规则：`<imageN>` 有几个，就保留几条 `LoadImage → 图像缩放 → 125.image_0N`，其余整条删掉。
 
-## H3 工作流（`up自用低配二采v1.5 minimax h3工作流.json`）
+## H3 工作流（默认一采 `H3_hybrid_b25-49_单采_三LoRA.json` / 备选二采 `8G工作流_V10分块二采.json`）
 
-模板保留：
-
-| 节点 | 类型 | 作用 |
-|---|---|---|
-| 18 / 19 / 26 | CLIPLoader / VAELoader×2 | qwen3vl_32b + audio vae + video vae |
-| 20 | UNETLoader | DasiwaMinimaxH3_dasiwaHybridV2_int8 |
-| 125 → 156 → 5504 → 21 | 注意力 / SigmaShift / BlockSparse / ref2v LoRA | 模型链（22 Sage 已 bypass） |
-| 24 / 15 / 123 | LoadImage | Picture 1 / 2 / 3 |
-| 8 | ResolutionSelector | 16:9, 0.2MP, 32 |
-| 17 → 40 | PrimitiveFloat → ComfyMathExpression | 秒数 → `17k+5` 帧数 |
-| 6 | MiniMaxH3ReferenceToVideo | prompt、width/height/length、`ref_images.ref_image_0..N` |
-| 12 → 11 | Seed (rgthree) → RandomNoise | 种子（只改 12） |
-| 10 / 5515 / 119 / 14 / 7 | 采样链 | res_multistep、8 步、simple |
-| 5 / 128 / 126 | VAEDecode / VAEDecodeAudio / VHS | 一采输出 `minimax_一采_` |
-| 90 / 151 / 118 / 106 / 98 | 分离 / 倍数 / 3D 放大 / 合并 / 分块 | 二采前置 |
-| 110 / 338 / 113 | 负条件 / 4步 sigma / MMH3UltimateUpscale | 二采采样 |
-| 83 / 107 / 114 | 音频解码 / 视频解码 / VHS | 二采输出 `minimax_二采_` |
-
-**模板里被丢弃的节点**：
-
-- `5507 Power Lora Loader`：引用的 `H3-Licon-VBVR-I2V.safetensors` 不存在，每次静默跳过。加回来只会让日志变脏。
-- `129 ModelPreviewOverrideKJ`：仅采样预览，且依赖 `taeh3.safetensors`。
-- `5503/5497 VRAM_Debug`：bypass；需要清显存用 `POST /free`。
-- `120 VRGDG_VideoCompareSlider`、`42 MarkdownNote`、`36/131/145/146/151/152/16/9` 等 Label。
-- `135 VHS_LoadVideo` / `27/41/134 LoadAudio`：R2V 的视频/音频参考通道，EP01 未用；需要时按同一模式加 `ref_videos.ref_video_0`、`ref_audios.ref_audio_0`。
-- `5496 子图`：二采 sigma 预设，API 里展开为 `ManualSigmas 337/338/339/5502`，模板取 338。
-
-## 原工作流的开关点（仅用于理解，不要操作）
-
-| 开关 | 位置 | 实际含义 |
-|---|---|---|
-| 参考数量（图片） | `139` Fast Bypasser 每行 | 每个 `加载图像N` 的独立 bypass |
-| 参考总开关 | `35` Fast Groups Bypasser（匹配「参考」） | 整组忽略 → 变文生 |
-| 音频 / 视频通道 | `140` / `141` Fast Bypasser | 对应 `27/41/134` / `135` |
-| 二采 | `158` Fast Groups Bypasser（匹配「二」） | 忽略整组 = 只跑一采 |
-| 时间分块 | `142` → `98` | 二采采样分块 |
-| 种子 | `12` | 值为 -1 时由前端随机，API 只认字面值 |
-
-## MOSS 文生图（`YZ金鱼-MOSS-文生图.json`）
-
-模板 `moss_t2i.json` 保留的节点：
+默认模板 `h3_pass1.json`（27 节点）保留：
 
 | 节点 | 类型 | 作用 |
 |---|---|---|
-| 7 | CLIPLoader | `qwen3.5_9b_int8_convrot`，type=`moss_image` |
-| 1 / 3 | CLIPTextEncode | 正向 / 负向提示词 |
-| 12 → 18 → 19 | UNETLoader → LoRA（观澜 0.9）→ SkipLayerGuidance（single 22 层） | 模型链 |
-| 15 | EmptyFlux2LatentImage | 1376×768 出图尺寸 |
-| 13 | KSampler | er_sde / 30 步 / cfg 3.5 / simple |
-| 2 / 4 | VAELoader(flux2-vae) / VAEDecode | 解码 |
-| 49 | SaveImage | 产物 |
+| 1 / 2 / 3 / 4 | UNETLoader / CLIPLoader / VAELoader×2 | `Minimax\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8` + `qwen3vl_32b` + `minimax\` 音视频 VAE |
+| 5 → 7 → 65 → 78 → 79 | ModelAttentionBackend → SigmaShift → Lora×3 | `comfy kitchen attention` + `6,3` + 串联三 LoRA：`MysticXXX (0.5)` → `Singularity v2 (0.5)` → `pika_h3_flex (1.0)` |
+| 57 / 206 / 209 | LoadImage | Picture 1 / 2 / 3（默认保留 3 槽，按需增删 `212..216` 至 8 槽） |
+| 12 | ResolutionSelector | `9:16 (Portrait Widescreen)`, `0.7MP`, `32`（一采 `640×1152`；横屏改 `16:9` → `1152×640`） |
+| 67 → 66 | PrimitiveFloat → ComfyMathExpression | 秒数 → `17k+5` 帧数（一采上限 `8s / 192 帧`） |
+| 9 | MiniMaxH3ReferenceToVideo | prompt、`ref_image_size="match"`、width/height/length、`ref_images.ref_image_0..N` |
+| 15 → 19 / 21 / 22 / 14 / 13 | 采样链 | `Seed` (`15`) → `RandomNoise`、`er_sde`、`simple` 6 步、`BasicGuider`、`SamplerCustomAdvanced` |
+| 91 / 92 / 201 / 115 / 116 | VAEDecode×2 / RTXVideoSuperResolution / CreateVideo / SaveVideo | `201` 对解码帧做 2× `ULTRA` 超分（`1280×2304` / `2304×1280`）→ 24fps 音视频合成 `mp4 / h264`（产出节点 `116`） |
 
-**剔除的节点**：SeedVR2 放大分支（55~65，另一个模型，需单独跑）、`78 easy cleanGpuUsed`（纯清理）、`88/92` 提示词中转（API 里把 88 的文本直接写进节点 1）、`98 忽略多组孤海`、`68 Reroute`、`82/93` 注释。
+**备选二采模板 `h3_pass2.json`（34 节点，仅 `> 8s` 长镜头用）额外包含**：
+- `8`（`BlockSparseAttention`，`sol-attn`）、`12` 改为 `0.2MP`（一采 `352×608` → 二采 `704×1216`）
+- `23 / 29 / 30 / 34`：分离 AV → 3D 2× 放大（`minimax_h3_latent_upscaler_3d_fp16`）→ `MMH3TemporalSplitParamsV10`（`124/22/0.999`）
+- `40 / 45 / 31` + `46 / 47 / 113 / 114`：负条件 + 4 步 sigma + `MMH3SplitUpscale` → `SaveVideo`（`114`，`mov / prores`）
 
-注意：MOSS 的提示词节点是 **1**，与 Qwen 工作流的 83、H3 的 6 不同，别混。
+**模板里被丢弃或旁路的节点**：
+
+- `SetNode` / `GetNode` / `忽略多组孤海`（Node `84`）：前端虚拟节点，API 里直接连线。
+- `60/61/62`（提示词中转）：API 里直接把提示词写入 `9.prompt`。
+- `8`（`BlockSparseAttention`）：默认一采模板 `h3_pass1.json` 已移除，避免运动时引入稀疏网格纹理。
+- `80`（空置第 4 个 `LoraLoaderModelOnly`）：原工作流内已旁路（当前仅启用 `65/78/79` 三个 LoRA）。
+- `96` 等旧 `VHS_VideoCombine` 多文件预览节点：已统一精简为 `115/116`（或二采 `113/114`）原生 `CreateVideo + SaveVideo` 单文件直出。
+- `204`（`RelayVSR Video Upscaler` 子图）：原工作流已旁路；如需 2× 超分可另接 `RTXVideoSuperResolution`。
+
+## MOSS 文生图（`Moody Moss 4k HD Workflow V5 Spectrum (1) (1).json`）
+
+模板 `moss_t2i.json` 保留的 17 个节点（保留原画布 599~926 节点号，与 Qwen/H3 零冲突）：
+
+| 节点 | 类型 | 作用 |
+|---|---|---|
+| 761 / 755 / 757 | UNETLoader / CLIPLoader / VAELoader | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8` + `qwen3.5_9b_int8_convrot` (`moss_image`) + `flux2-vae` |
+| 856 → 926 → 899 | ModelAttentionBackend → SpectrumMOSSImageAdaptive → ModelSamplingAuraFlow | `comfy kitchen attention` + Spectrum 自适应加速 + AuraFlow `shift=5` |
+| 627 / 859 | CLIPTextEncode | 正向 / 负向提示词 |
+| 698 | EmptyFlux2LatentImage | 一采基础尺寸（默认 1280×720，竖构图 720×1280） |
+| 649 / 773 / 771 | Seed (rgthree) / PrimitiveInt(-7) / SimpleMath+(a+b) | 种子入口（只改 `649.seed`，二采自动错开 `-7`） |
+| 599 | KSamplerAdvanced | 一采构图：`er_sde` / `simple` / cfg 3 / 18 步跑 0→15 / 保留残余噪声 |
+| 647 | LatentUpscaleBy | `bicubic` 1.5× 放大（`1280×720` → `1920×1088`，`720×1280` → `1088×1920`） |
+| 858 | KSamplerAdvanced | 二采精修：`er_sde` / `simple` / cfg 3 / 25 步跑 5→25 / 关闭残余噪声 |
+| 610 / 732 | VAEDecode / SaveImage | 解码与保存 |
+
+**剔除的节点**：`850`（ResolutionSelector，API 直接在 `698` 填基础宽高）、`924`（未启用的 8 步 LoRA 加载器）、`609/650/651`（一采/二采 UI 预览）、`789/790/792/787/798`（Auto Detailer，画布已 bypass）、`734/735/731/718`（Manual Detailer，画布已 bypass）、`702/703/711`（Skin Contrast，画布已 bypass）、`710/713/714/881/883/884/885`（4K SeedVR2 放大分支，画布已 bypass）、`SetNode/GetNode/Reroute/Image Comparer/Fast Bypasser/MarkdownNote`。
+
+注意：MOSS 的提示词节点是 **627**，种子节点是 **649**，与 Qwen（`83`/`67`）和 H3（`9`/`15`）完全无号冲突。
 

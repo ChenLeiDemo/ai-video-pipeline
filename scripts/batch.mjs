@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// 批量执行：按 plan.json 逐镜生成母图与两采视频，支持断点续跑、尾帧接力、产物校验
-// 用法: node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--force]
+// 批量执行：支持 plan.json 或直接吃 comfy-production 1.1.0 导出的投产包目录（--production-dir）
+// 默认走 h3_pass1.json（0.7MP 一采单出，≤8s/192帧）；>8s 长镜头加 --pass2 切回 h3_pass2.json
+// 用法:
+//   node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--pass2] [--force]
+//   node batch.mjs --production-dir DIR [--assets DIR] [--only E01-03,E01-04] [--prefix EP01] [--pass2] [--dry] [--force]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,20 +17,31 @@ const OUTPUT = process.env.COMFY_OUTPUT || 'D:/ComfyUI_windows_portable/ComfyUI/
 const FF = process.env.COMFY_FFMPEG
   || 'D:/ComfyUI_windows_portable/python_embeded/Lib/site-packages/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe';
 const QWEN_SLOT = { 1: ['54', '318'], 2: ['127', '319'], 3: ['129', '320'], 4: ['141', '321'] };
-const H3_SLOT = { 1: '24', 2: '15', 3: '123', 4: '130' };
+const H3_SLOT = { 1: '57', 2: '206', 3: '209', 4: '212', 5: '213', 6: '214', 7: '215', 8: '216' };
 const FORMULA = 'max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17';
 
 const args = process.argv.slice(2);
-const planFile = args.find(a => !a.startsWith('--'));
 const val = (name, dflt) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : dflt;
 };
 const has = name => args.includes(name);
+const VALUE_FLAGS = new Set(['--prefix', '--assets', '--base', '--timeout', '--production-dir', '--only']);
+let planFile = null;
+for (let i = 0; i < args.length; i++) {
+  if (VALUE_FLAGS.has(args[i])) { i++; continue; }
+  if (!args[i].startsWith('--') && !planFile) { planFile = args[i]; break; }
+}
 
-const PREFIX = val('--prefix', 'agent');
+const PROD_DIR = val('--production-dir', null);
+const ONLY = val('--only', null) ? new Set(val('--only', '').split(',').map(s => s.trim()).filter(Boolean)) : null;
+const DRY = has('--dry');
+const PREFIX = val('--prefix', PROD_DIR ? path.basename(path.resolve(PROD_DIR)) : 'agent');
 const ASSETS = val('--assets', process.cwd());
 const TIMEOUT = Number(val('--timeout', '2400'));
+const PASS2 = has('--pass2');
+const VIDEO_KIND = PASS2 ? 'p2' : 'p1';
+const VIDEO_SAVE_NODE = PASS2 ? '114' : '116';
 const FORCE = has('--force');
 const LEDGER = path.join(process.cwd(), 'batch_runs.jsonl');
 
@@ -40,17 +54,35 @@ const log = m => {
 
 const tpl = {
   qwen: JSON.parse(fs.readFileSync(path.join(HERE, '../templates/qwen_edit.json'), 'utf8')).prompt,
+  p1: JSON.parse(fs.readFileSync(path.join(HERE, '../templates/h3_pass1.json'), 'utf8')).prompt,
   p2: JSON.parse(fs.readFileSync(path.join(HERE, '../templates/h3_pass2.json'), 'utf8')).prompt,
   moss: JSON.parse(fs.readFileSync(path.join(HERE, '../templates/moss_t2i.json'), 'utf8')).prompt,
 };
 
+function pyRound(x) {
+  const f = Math.floor(x);
+  const d = x - f;
+  if (Math.abs(d - 0.5) < 1e-9) return f % 2 === 0 ? f : f + 1;
+  return Math.round(x);
+}
+
+function t2iDims(t2i) {
+  const scale = 1.5;
+  const baseW = t2i.baseWidth ?? Math.max(256, Math.round(((t2i.width ?? 1920) / scale) / 16) * 16);
+  const baseH = t2i.baseHeight ?? Math.max(256, Math.round(((t2i.height ?? 1088) / scale) / 16) * 16);
+  const outW = pyRound((baseW / 16) * scale) * 16;
+  const outH = pyRound((baseH / 16) * scale) * 16;
+  return { baseW, baseH, outW, outH };
+}
+
 function buildT2i(job) {
   const g = structuredClone(tpl.moss);
-  g['1'].inputs.text = job.t2i.prompt;
-  g['13'].inputs.seed = job.t2i.seed ?? job.seed ?? 1;
-  g['15'].inputs.width = job.t2i.width ?? 1376;
-  g['15'].inputs.height = job.t2i.height ?? 768;
-  g['49'].inputs.filename_prefix = `${PREFIX}/${job.id}`;
+  const { baseW, baseH } = t2iDims(job.t2i);
+  g['627'].inputs.text = job.t2i.prompt;
+  g['649'].inputs.seed = job.t2i.seed ?? job.seed ?? 1;
+  g['698'].inputs.width = baseW;
+  g['698'].inputs.height = baseH;
+  g['732'].inputs.filename_prefix = `${PREFIX}/${job.id}`;
   return g;
 }
 
@@ -105,7 +137,9 @@ async function wait(id, timeoutSec) {
     const files = [];
     for (const [node, out] of Object.entries(e.outputs || {})) {
       for (const list of Object.values(out)) {
+        if (!Array.isArray(list)) continue;
         for (const f of list) {
+          if (!f || typeof f !== 'object' || !f.filename) continue;
           const sub = f.subfolder ? `${f.subfolder}/` : '';
           files.push({ node, name: f.filename, abs: f.fullpath || `${OUTPUT}/${sub}${f.filename}` });
         }
@@ -118,7 +152,7 @@ async function wait(id, timeoutSec) {
 
 function framesFor(seconds) {
   const n = Math.max(5, Math.round(seconds * 24));
-  return n + ((5 - (n % 17)) % 17);
+  return n + ((22 - (n % 17)) % 17);
 }
 
 function buildImage(job) {
@@ -145,25 +179,89 @@ function buildImage(job) {
 }
 
 function buildVideo(job, refs) {
-  const g = structuredClone(tpl.p2);
-  if (refs.length < 1 || refs.length > 4) throw new Error(`${job.id}: 视频参考图需 1~4 张`);
+  const g = structuredClone(PASS2 ? tpl.p2 : tpl.p1);
+  const wantFrames = framesFor(job.video.seconds);
+  if (!PASS2 && wantFrames > 192) {
+    throw new Error(`${job.id}: 一采 0.7MP 上限 192 帧（8s），当前 ${job.video.seconds}s → ${wantFrames} 帧，请加 --pass2 走二采`);
+  }
+  if (refs.length < 1 || refs.length > 8) throw new Error(`${job.id}: 视频参考图需 1~8 张`);
   refs.forEach((name, i) => {
     const node = H3_SLOT[i + 1];
     if (!g[node]) g[node] = { class_type: 'LoadImage', inputs: { image: name } };
     else g[node].inputs.image = name;
-    g['6'].inputs[`ref_images.ref_image_${i}`] = [node, 0];
+    g['9'].inputs[`ref_images.ref_image_${i}`] = [node, 0];
   });
-  for (let i = refs.length; i < 4; i++) {
+  for (let i = refs.length; i < 8; i++) {
     delete g[H3_SLOT[i + 1]];
-    delete g['6'].inputs[`ref_images.ref_image_${i}`];
+    delete g['9'].inputs[`ref_images.ref_image_${i}`];
   }
-  g['6'].inputs.prompt = job.video.prompt;
-  g['17'].inputs.value = job.video.seconds;
-  g['12'].inputs.seed = job.video.seed ?? job.seed ?? 1;
-  g['40'].inputs.expression = FORMULA;
-  g['126'].inputs.filename_prefix = `${PREFIX}/${job.id}_p1`;
-  g['114'].inputs.filename_prefix = `${PREFIX}/${job.id}_p2`;
+  g['9'].inputs.prompt = job.video.prompt;
+  g['67'].inputs.value = job.video.seconds;
+  if (job.video.aspectRatio) g['12'].inputs.aspect_ratio = job.video.aspectRatio;
+  if (job.video.megapixels) g['12'].inputs.megapixels = job.video.megapixels;
+  g['15'].inputs.seed = job.video.seed ?? job.seed ?? 1;
+  g['66'].inputs.expression = FORMULA;
+  g[VIDEO_SAVE_NODE].inputs.filename_prefix = `${PREFIX}/${job.id}_${VIDEO_KIND}`;
   return g;
+}
+
+function parseProductionDir(dir) {
+  const absDir = path.resolve(dir);
+  if (!fs.existsSync(absDir)) throw new Error(`投产包目录不存在: ${absDir}`);
+  const subdirs = fs.readdirSync(absDir, { withFileTypes: true })
+    .filter(d => d.isDirectory() && /^E\d+-\d+$/i.test(d.name))
+    .map(d => d.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (!subdirs.length) throw new Error(`目录下找不到 E##-## 段卡子目录: ${absDir}`);
+
+  const jobs = [];
+  for (const segId of subdirs) {
+    if (ONLY && !ONLY.has(segId)) continue;
+    const mdPath = path.join(absDir, segId, 'index.md');
+    if (!fs.existsSync(mdPath)) throw new Error(`缺少段卡: ${mdPath}`);
+    const md = fs.readFileSync(mdPath, 'utf8').replace(/\r\n/g, '\n');
+
+    // 解析标题行: # E01-01｜Ref2VA｜12.25s / 294 frames @ 24fps｜9:16
+    const hMatch = md.match(/^#\s+([^\s｜|]+)[^\n]*?([\d.]+)s\s*\/\s*(\d+)\s*frames[^\n]*?(9:16|16:9)?/m);
+    if (!hMatch) throw new Error(`${segId}/index.md 标题行缺少时长/帧数信息`);
+    const seconds = Number(hMatch[2]);
+    const frames = Number(hMatch[3]);
+    const arRaw = hMatch[4] || '9:16';
+    const aspectRatio = arRaw === '16:9' ? '16:9 (Widescreen)' : '9:16 (Portrait Widescreen)';
+
+    // 解析喂图清单表格: | Picture 1 | S04.png | ... |
+    const refs = [];
+    for (const m of md.matchAll(/^\|\s*Picture\s+(\d+)\s*\|\s*([^|\s]+)\s*\|/gm)) {
+      refs[Number(m[1]) - 1] = m[2].trim();
+    }
+    if (!refs.length || refs.some(r => !r)) throw new Error(`${segId}/index.md 喂图清单解析失败或编号不连续`);
+
+    // 解析 Singularity 提示词代码块
+    const pMatch = md.match(/```text\n([\s\S]*?)\n```/);
+    if (!pMatch) throw new Error(`${segId}/index.md 缺少 \`\`\`text 提示词代码块`);
+
+    // 解析尾帧来源（comfy-production 1.2.0 导出）: - 首帧来源：抽 `E01-01` 末帧（... soft|hard ...）
+    const tailMatch = md.match(/首帧来源：抽\s*`(E\d+-\d+)`\s*末帧(?:（[^）]*\b(soft|hard)\b[^）]*）)?/i);
+    const tailFrom = tailMatch ? tailMatch[1] : null;
+    const tailMode = tailMatch ? (tailMatch[2]?.toLowerCase() || 'hard') : null;
+    if (tailFrom) {
+      refs[0] = '@tail';
+    }
+
+    jobs.push({
+      id: segId,
+      archiveDir: path.join(absDir, segId),
+      ...(tailFrom ? { tail: tailFrom, tailMode } : {}),
+      video: {
+        prompt: pMatch[1].trim(),
+        seconds,
+        expectedFrames: frames,
+        aspectRatio,
+        refs,
+      },
+    });
+  }
+  return { jobs };
 }
 
 function pngSize(file) {
@@ -175,22 +273,44 @@ function pngSize(file) {
 function findExisting(id, kind) {
   const dir = path.join(OUTPUT, PREFIX);
   if (!fs.existsSync(dir)) return null;
-  const hit = fs.readdirSync(dir).find(f => f.startsWith(`${id}_${kind}`));
+  const isVideo = kind === 'p1' || kind === 'p2';
+  const hit = fs.readdirSync(dir).find(f => f.startsWith(`${id}_${kind}`) && (isVideo ? /\.(mp4|mov)$/i.test(f) : true));
   return hit ? path.join(dir, hit) : null;
 }
 
 async function main() {
-  if (!planFile) {
-    console.error('用法: node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--force]');
+  if (!planFile && !PROD_DIR) {
+    console.error('用法:\n  node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--pass2] [--force]\n  node batch.mjs --production-dir DIR [--assets DIR] [--only E01-03,E01-04] [--prefix EP01] [--pass2] [--dry] [--force]');
     return 1;
   }
-  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  const plan = PROD_DIR ? parseProductionDir(PROD_DIR) : JSON.parse(fs.readFileSync(planFile, 'utf8'));
   if (!Array.isArray(plan.jobs) || !plan.jobs.length) throw new Error('plan 缺 jobs[]');
+
+  if (DRY) {
+    console.log(`Dry-run: 共 ${plan.jobs.length} 段（mode=${PASS2 ? 'pass2' : 'pass1'}, prefix=${PREFIX}, assets=${ASSETS}）`);
+    for (const job of plan.jobs) {
+      const v = job.video;
+      const calcF = v ? framesFor(v.seconds) : 0;
+      const archiveHit = job.archiveDir ? fs.readdirSync(job.archiveDir).find(f => /\.(mov|mp4)$/i.test(f)) : null;
+      const outHit = findExisting(job.id, VIDEO_KIND);
+      const status = (archiveHit || outHit) && !FORCE ? `SKIP(${archiveHit || path.basename(outHit)})` : 'RUN';
+      const missingRefs = v ? v.refs.filter(r => {
+        if (r === '@tail' || r === '@kf') return false;
+        try { resolveRef(r); return false; } catch { return true; }
+      }) : [];
+      const tailTag = job.tail ? ` | tail=${job.tail}(${job.tailMode || 'hard'})` : '';
+      const overLimit = !PASS2 && calcF > 192 ? ' | EXCEEDS_P1_192F(need --pass2)' : '';
+      console.log(`  ${job.id} | ${v?.seconds}s (${calcF}f) | ${v?.aspectRatio || 'default'} | refs=${v?.refs.join(',')}${tailTag} | prompt=${v?.prompt.length}c | ${status}${overLimit}${missingRefs.length ? ' | MISSING:' + missingRefs.join(',') : ''}`);
+    }
+    return 0;
+  }
+
   await loadInputs();
   const done = {};
   const report = [];
 
-  for (const job of plan.jobs) {
+  try {
+    for (const job of plan.jobs) {
     if (!job.id) throw new Error('job 缺 id');
     log(`== ${job.id}`);
     const seed = job.seed ?? Number(String(Date.now()).slice(-9));
@@ -214,8 +334,7 @@ async function main() {
       const file = r.files.find(f => /\.png$/i.test(f.name));
       if (!file) throw new Error(`${job.id}: 无 PNG 产物`);
       const size = pngSize(file.abs);
-      const wantW = job.t2i.width || 1376;
-      const wantH = job.t2i.height || 768;
+      const { outW: wantW, outH: wantH } = t2iDims(job.t2i);
       if (size && (size.width !== wantW || size.height !== wantH)) {
         throw new Error(`${job.id}: 尺寸 ${size.width}x${size.height} ≠ ${wantW}x${wantH}`);
       }
@@ -255,27 +374,47 @@ async function main() {
       }
     }
 
-    // 尾帧
-    let tail = null;
-    if (job.tail) {
-      const src = done[job.tail]?.p2;
-      if (!src) throw new Error(`${job.id}: 找不到 ${job.tail} 的成片，请把它排在前面`);
-      const out = path.join(process.cwd(), `${job.id}_tail.png`);
-      const r = spawnSync(FF, ['-y', '-hide_banner', '-loglevel', 'error', '-sseof', '-0.3', '-i', src, '-frames:v', '1', out]);
-      if (r.status !== 0) throw new Error(`${job.id}: 抽尾帧失败`);
-      await upload(out, `${job.id}_tail.png`);
-      tail = `${job.id}_tail.png`;
-      log(`  尾帧来自 ${job.tail}`);
-    }
+    // 查找尾帧来源成片（内存 done → 投产包归档目录 → ComfyUI output）
+    const findTailSource = (tailId) => {
+      const cached = done[tailId]?.video || done[tailId]?.[VIDEO_KIND] || done[tailId]?.p2 || done[tailId]?.p1;
+      if (cached && fs.existsSync(cached)) return cached;
+      if (PROD_DIR) {
+        const segDir = path.join(path.resolve(PROD_DIR), tailId);
+        if (fs.existsSync(segDir)) {
+          const files = fs.readdirSync(segDir).filter(f => /\.(mov|mp4)$/i.test(f));
+          const hit = files.find(f => f.startsWith(`${tailId}_${VIDEO_KIND}`))
+            || files.find(f => f.startsWith(`${tailId}_p1`) || f.startsWith(`${tailId}_p2`))
+            || files[0];
+          if (hit) return path.join(segDir, hit);
+        }
+      }
+      return findExisting(tailId, VIDEO_KIND) || findExisting(tailId, PASS2 ? 'p1' : 'p2');
+    };
 
     // 视频
     if (job.video) {
-      const existing = findExisting(job.id, 'p2');
+      const archiveExisting = job.archiveDir
+        ? fs.readdirSync(job.archiveDir).find(f => /\.(mov|mp4)$/i.test(f))
+        : null;
+      const existing = archiveExisting ? path.join(job.archiveDir, archiveExisting) : findExisting(job.id, VIDEO_KIND);
       if (existing && !FORCE) {
         log(`  已完成，跳过（${path.basename(existing)}）`);
-        done[job.id] = { p2: existing };
+        done[job.id] = { video: existing, [VIDEO_KIND]: existing };
         report.push({ id: job.id, stage: 'video', file: existing, skipped: true });
         continue;
+      }
+
+      // 尾帧抽取与上传（仅在真正需要跑视频时执行）
+      let tail = null;
+      if (job.tail) {
+        const src = findTailSource(job.tail);
+        if (!src) throw new Error(`${job.id}: 找不到 ${job.tail} 的成片，请把它排在前面或先产出 ${job.tail}`);
+        const out = path.join(process.cwd(), `${job.id}_tail.png`);
+        const r = spawnSync(FF, ['-y', '-hide_banner', '-loglevel', 'error', '-sseof', '-0.2', '-i', src, '-frames:v', '1', out]);
+        if (r.status !== 0) throw new Error(`${job.id}: 抽尾帧失败`);
+        await upload(out, `${job.id}_tail.png`);
+        tail = `${job.id}_tail.png`;
+        log(`  尾帧来自 ${job.tail}（${job.tailMode || 'hard'}，源：${path.basename(src)}）`);
       }
       const refs = [];
       for (const ref of job.video.refs) {
@@ -300,19 +439,37 @@ async function main() {
       if (chk.status !== 0) throw new Error(`视频校验失败\n${chk.stdout}${chk.stderr}`);
       const id = await submit(g);
       const r = await wait(id, TIMEOUT);
-      const p2 = r.files.find(f => f.node === '114');
-      const p1 = r.files.find(f => f.node === '126');
-      if (!p2) throw new Error(`${job.id}: 缺二采产物`);
-      const meta = probe(FF, p2.abs);
+      const out = r.files.find(f => f.node === VIDEO_SAVE_NODE);
+      const p1Debug = PASS2 ? r.files.find(f => f.node === '96' || f.node === '126') : out;
+      if (!out) throw new Error(`${job.id}: 缺视频产物（节点 ${VIDEO_SAVE_NODE}）`);
+      const meta = probe(FF, out.abs);
       const wantFrames = framesFor(job.video.seconds);
       if (!meta.hasAudio) throw new Error(`${job.id}: 成片无音轨`);
       if (Math.abs(meta.duration - wantFrames / 24) > 0.05) {
         throw new Error(`${job.id}: 时长 ${meta.duration}s ≠ ${(wantFrames / 24).toFixed(3)}s`);
       }
-      done[job.id] = { p1: p1?.abs, p2: p2.abs };
-      log(`  成片 ${path.basename(p2.abs)} ${meta.width}x${meta.height} ${meta.duration}s ${r.secs}s`);
-      report.push({ id: job.id, stage: 'video', p1: p1?.abs, p2: p2.abs, secs: r.secs, meta });
+      let finalPath = out.abs;
+      if (job.archiveDir) {
+        const ext = path.extname(out.abs) || (PASS2 ? '.mov' : '.mp4');
+        const dst = path.join(job.archiveDir, `${job.id}_${VIDEO_KIND}${ext}`);
+        fs.copyFileSync(out.abs, dst);
+        finalPath = dst;
+        log(`  已归档 → ${dst}`);
+      }
+      done[job.id] = { video: finalPath, [VIDEO_KIND]: finalPath, ...(p1Debug ? { p1: p1Debug.abs } : {}) };
+      log(`  成片 ${path.basename(finalPath)} ${meta.width}x${meta.height} ${meta.duration}s ${r.secs}s`);
+      report.push({ id: job.id, stage: 'video', mode: PASS2 ? 'pass2' : 'pass1', file: finalPath, p1: PASS2 ? p1Debug?.abs : finalPath, p2: PASS2 ? finalPath : undefined, secs: r.secs, meta });
     }
+    }
+  } finally {
+    try {
+      await fetch(`${BASE}/free`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unload_models: true, free_memory: true }),
+      });
+      log('已卸载模型释放显存/内存 (/free)');
+    } catch {}
   }
 
   fs.writeFileSync(path.join(process.cwd(), 'batch_report.json'), JSON.stringify({ report, done }, null, 1), 'utf8');

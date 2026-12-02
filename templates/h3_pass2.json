@@ -1,161 +1,32 @@
 {
   "_meta": {
-    "purpose": "MiniMax H3 二采（一次提交跑完一采+二采，1216x704）",
-    "workflow": "up自用低配二采v1.5 minimax h3工作流.json",
-    "verified": "2026-11-21 243 帧 = 682s，峰值余量 970MB，无 OOM",
+    "purpose": "MiniMax H3 二采直出（hybrid_fl2va_ref2va_b25-49 + 三LoRA，一次提交跑完一采 352x608 + 二采 704x1216，mov/prores 输出）",
+    "workflow": "8G工作流_V10分块二采.json（comfy kitchen + b25-49 + 三LoRA + V10 时间分块）",
+    "model": "Minimax\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors + Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors (0.5) + Minimax\\minimax_h3_singularity_v2_lora_avg_rank_351_bf16.safetensors (0.5) + Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors (1.0)",
     "required_edits": [
-      "6.prompt",
-      "17.value",
-      "12.seed",
-      "24/15/123.image",
-      "126.filename_prefix",
+      "9.prompt",
+      "67.value（md 原样秒数）",
+      "15.seed",
+      "57/206/209.image（按需增删 212 作为第 4 张参考图）",
       "114.filename_prefix",
       "所有 LoadImage.image：换成本项目参考图文件名"
     ],
     "notes": [
-      "Node 98 是时间分块：帧数 > 192 必须保留（243 帧会分 2 块采样）",
-      "Node 151=2 是二采倍数；118 里显示的 1.5 被连线覆盖",
-      "二采 sigmas 来自原工作流子图「二采步数选择」的 4 步预设（338），不是数字步数",
-      "分两次跑二采时，必须把一采的 seed 回填到 Node 12，否则 latent 不同、成片会变"
+      "Node 1 换为 hybrid_fl2va_ref2va_b25-49-int8，Node 65/78/79 串联 MysticXXX (0.5) + Singularity_v2 (0.5) + pika_h3_flex (1.0)",
+      "Node 5 使用 ModelAttentionBackend (comfy kitchen attention)，Node 7 SigmaShift 6/3，Node 8 BlockSparseAttention (sol-attn)",
+      "Node 21/22 使用 er_sde / simple / 6 步；Node 34/31 使用 MMH3TemporalSplitParamsV10 (124/22) + MMH3SplitUpscale",
+      "Node 12 默认 9:16 竖屏 0.2MP（一采 352x608 → 2x 二采 704x1216）；横屏改 aspect_ratio 为 16:9 (Widescreen)"
     ]
   },
   "prompt": {
-    "5": {
-      "class_type": "VAEDecode",
+    "1": {
+      "class_type": "UNETLoader",
       "inputs": {
-        "samples": [
-          "7",
-          1
-        ],
-        "vae": [
-          "26",
-          0
-        ]
+        "unet_name": "Minimax\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors",
+        "weight_dtype": "default"
       }
     },
-    "6": {
-      "class_type": "MiniMaxH3ReferenceToVideo",
-      "inputs": {
-        "clip": [
-          "18",
-          0
-        ],
-        "vae": [
-          "26",
-          0
-        ],
-        "audio_vae": [
-          "19",
-          0
-        ],
-        "prompt": "REPLACE_WITH_PROMPT",
-        "width": [
-          "8",
-          0
-        ],
-        "height": [
-          "8",
-          1
-        ],
-        "length": [
-          "40",
-          1
-        ],
-        "ref_image_size": "match",
-        "ref_images.ref_image_0": [
-          "24",
-          0
-        ],
-        "ref_images.ref_image_1": [
-          "15",
-          0
-        ],
-        "ref_images.ref_image_2": [
-          "123",
-          0
-        ]
-      }
-    },
-    "7": {
-      "class_type": "SamplerCustomAdvanced",
-      "inputs": {
-        "noise": [
-          "11",
-          0
-        ],
-        "guider": [
-          "14",
-          0
-        ],
-        "sampler": [
-          "10",
-          0
-        ],
-        "sigmas": [
-          "119",
-          0
-        ],
-        "latent_image": [
-          "6",
-          1
-        ]
-      }
-    },
-    "8": {
-      "class_type": "ResolutionSelector",
-      "inputs": {
-        "aspect_ratio": "16:9 (Widescreen)",
-        "megapixels": 0.2,
-        "multiple": 32
-      }
-    },
-    "10": {
-      "class_type": "KSamplerSelect",
-      "inputs": {
-        "sampler_name": "res_multistep"
-      }
-    },
-    "11": {
-      "class_type": "RandomNoise",
-      "inputs": {
-        "noise_seed": [
-          "12",
-          0
-        ]
-      }
-    },
-    "12": {
-      "class_type": "Seed (rgthree)",
-      "inputs": {
-        "seed": 20261121001
-      }
-    },
-    "14": {
-      "class_type": "BasicGuider",
-      "inputs": {
-        "model": [
-          "21",
-          0
-        ],
-        "conditioning": [
-          "6",
-          0
-        ]
-      }
-    },
-    "15": {
-      "class_type": "LoadImage",
-      "inputs": {
-        "image": "REPLACE_WITH_REF2.png"
-      }
-    },
-    "17": {
-      "class_type": "PrimitiveFloat",
-      "inputs": {
-        "value": 10.13
-      }
-    },
-    "18": {
+    "2": {
       "class_type": "CLIPLoader",
       "inputs": {
         "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
@@ -163,293 +34,44 @@
         "device": "default"
       }
     },
-    "19": {
+    "3": {
       "class_type": "VAELoader",
       "inputs": {
-        "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+        "vae_name": "minimax\\minimax_h3_audio_vae_fp32.safetensors"
       }
     },
-    "20": {
-      "class_type": "UNETLoader",
-      "inputs": {
-        "unet_name": "DasiwaMinimaxH3_dasiwaHybridV2_int8.safetensors",
-        "weight_dtype": "default"
-      }
-    },
-    "21": {
-      "class_type": "LoraLoaderModelOnly",
-      "inputs": {
-        "model": [
-          "5504",
-          0
-        ],
-        "lora_name": "minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors",
-        "strength_model": 1
-      }
-    },
-    "24": {
-      "class_type": "LoadImage",
-      "inputs": {
-        "image": "REPLACE_WITH_REF1.png"
-      }
-    },
-    "26": {
+    "4": {
       "class_type": "VAELoader",
       "inputs": {
-        "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+        "vae_name": "minimax\\minimax_h3_video_vae_fp16.safetensors"
       }
     },
-    "40": {
-      "class_type": "ComfyMathExpression",
-      "inputs": {
-        "expression": "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17",
-        "values.a": [
-          "17",
-          0
-        ]
-      }
-    },
-    "83": {
-      "class_type": "VAEDecodeAudio",
-      "inputs": {
-        "samples": [
-          "113",
-          0
-        ],
-        "vae": [
-          "19",
-          0
-        ]
-      }
-    },
-    "90": {
-      "class_type": "LTXVSeparateAVLatent",
-      "inputs": {
-        "av_latent": [
-          "7",
-          1
-        ]
-      }
-    },
-    "98": {
-      "class_type": "MMH3TemporalSplitParams",
-      "inputs": {
-        "chunk_length": 153,
-        "temporal_overlap": 17,
-        "anchor_strength": 0.99
-      }
-    },
-    "106": {
-      "class_type": "LTXVConcatAVLatent",
-      "inputs": {
-        "video_latent": [
-          "118",
-          0
-        ],
-        "audio_latent": [
-          "90",
-          1
-        ]
-      }
-    },
-    "107": {
-      "class_type": "VAEDecode",
-      "inputs": {
-        "samples": [
-          "113",
-          0
-        ],
-        "vae": [
-          "26",
-          0
-        ]
-      }
-    },
-    "110": {
-      "class_type": "ConditioningZeroOut",
-      "inputs": {
-        "conditioning": [
-          "6",
-          0
-        ]
-      }
-    },
-    "113": {
-      "class_type": "MMH3UltimateUpscale",
-      "inputs": {
-        "model": [
-          "21",
-          0
-        ],
-        "conditioning": [
-          "6",
-          0
-        ],
-        "latent": [
-          "106",
-          0
-        ],
-        "noise": [
-          "11",
-          0
-        ],
-        "sampler": [
-          "10",
-          0
-        ],
-        "sigmas": [
-          "338",
-          0
-        ],
-        "negative": [
-          "110",
-          0
-        ],
-        "temporal_split_param": [
-          "98",
-          0
-        ],
-        "cfg": 1
-      }
-    },
-    "114": {
-      "class_type": "VHS_VideoCombine",
-      "inputs": {
-        "images": [
-          "107",
-          0
-        ],
-        "audio": [
-          "83",
-          0
-        ],
-        "frame_rate": 24,
-        "loop_count": 0,
-        "filename_prefix": "agent_test/P2",
-        "format": "video/h264-mp4",
-        "pingpong": false,
-        "save_output": true,
-        "pix_fmt": "yuv420p",
-        "crf": 19,
-        "save_metadata": true,
-        "trim_to_audio": false
-      }
-    },
-    "118": {
-      "class_type": "MinimaxH3LatentUpscaler3D",
-      "inputs": {
-        "latent": [
-          "90",
-          0
-        ],
-        "model_name": "minimax_h3_latent_upscaler_3d_fp16.safetensors",
-        "mode": "scale by multiplier",
-        "mode.scale": [
-          "151",
-          0
-        ],
-        "align": 32,
-        "enable_temporal_chunking": true,
-        "force_unload": true,
-        "device": "cuda",
-        "precision": "fp16"
-      }
-    },
-    "119": {
-      "class_type": "BasicScheduler",
-      "inputs": {
-        "model": [
-          "21",
-          0
-        ],
-        "scheduler": "simple",
-        "steps": [
-          "5515",
-          0
-        ],
-        "denoise": 1
-      }
-    },
-    "123": {
-      "class_type": "LoadImage",
-      "inputs": {
-        "image": "REPLACE_WITH_REF3.png"
-      }
-    },
-    "125": {
+    "5": {
       "class_type": "ModelAttentionBackend",
       "inputs": {
         "model": [
-          "20",
+          "1",
           0
         ],
         "attention": "comfy kitchen attention"
       }
     },
-    "126": {
-      "class_type": "VHS_VideoCombine",
-      "inputs": {
-        "images": [
-          "5",
-          0
-        ],
-        "audio": [
-          "128",
-          0
-        ],
-        "frame_rate": 24,
-        "loop_count": 0,
-        "filename_prefix": "agent_test/P1",
-        "format": "video/h264-mp4",
-        "pingpong": false,
-        "save_output": true,
-        "pix_fmt": "yuv420p",
-        "crf": 19,
-        "save_metadata": true,
-        "trim_to_audio": false
-      }
-    },
-    "128": {
-      "class_type": "VAEDecodeAudio",
-      "inputs": {
-        "samples": [
-          "7",
-          1
-        ],
-        "vae": [
-          "19",
-          0
-        ]
-      }
-    },
-    "151": {
-      "class_type": "FloatConstant",
-      "inputs": {
-        "value": 2
-      }
-    },
-    "156": {
+    "7": {
       "class_type": "MiniMaxH3SigmaShift",
       "inputs": {
         "model": [
-          "125",
+          "5",
           0
         ],
         "shift_video": 6,
         "shift_audio": 3
       }
     },
-    "338": {
-      "class_type": "ManualSigmas",
-      "inputs": {
-        "sigmas": "0.6500, 0.5300, 0.3300, 0.1300, 0.0000"
-      }
-    },
-    "5504": {
+    "8": {
       "class_type": "BlockSparseAttention",
       "inputs": {
         "model": [
-          "156",
+          "7",
           0
         ],
         "selection": "sol-attn",
@@ -463,10 +85,354 @@
         "verbose": false
       }
     },
-    "5515": {
-      "class_type": "INTConstant",
+    "9": {
+      "class_type": "MiniMaxH3ReferenceToVideo",
+      "inputs": {
+        "clip": [
+          "2",
+          0
+        ],
+        "vae": [
+          "4",
+          0
+        ],
+        "audio_vae": [
+          "3",
+          0
+        ],
+        "prompt": "REPLACE_WITH_PROMPT",
+        "width": [
+          "12",
+          0
+        ],
+        "height": [
+          "12",
+          1
+        ],
+        "length": [
+          "66",
+          1
+        ],
+        "ref_image_size": "match",
+        "ref_images.ref_image_0": [
+          "57",
+          0
+        ],
+        "ref_images.ref_image_1": [
+          "206",
+          0
+        ],
+        "ref_images.ref_image_2": [
+          "209",
+          0
+        ]
+      }
+    },
+    "12": {
+      "class_type": "ResolutionSelector",
+      "inputs": {
+        "aspect_ratio": "9:16 (Portrait Widescreen)",
+        "megapixels": 0.2,
+        "multiple": 32
+      }
+    },
+    "13": {
+      "class_type": "SamplerCustomAdvanced",
+      "inputs": {
+        "noise": [
+          "19",
+          0
+        ],
+        "guider": [
+          "14",
+          0
+        ],
+        "sampler": [
+          "21",
+          0
+        ],
+        "sigmas": [
+          "22",
+          0
+        ],
+        "latent_image": [
+          "9",
+          1
+        ]
+      }
+    },
+    "14": {
+      "class_type": "BasicGuider",
+      "inputs": {
+        "model": [
+          "79",
+          0
+        ],
+        "conditioning": [
+          "9",
+          0
+        ]
+      }
+    },
+    "15": {
+      "class_type": "Seed (rgthree)",
+      "inputs": {
+        "seed": 20261121001
+      }
+    },
+    "19": {
+      "class_type": "RandomNoise",
+      "inputs": {
+        "noise_seed": [
+          "15",
+          0
+        ]
+      }
+    },
+    "21": {
+      "class_type": "KSamplerSelect",
+      "inputs": {
+        "sampler_name": "er_sde"
+      }
+    },
+    "22": {
+      "class_type": "BasicScheduler",
+      "inputs": {
+        "model": [
+          "79",
+          0
+        ],
+        "scheduler": "simple",
+        "steps": 6,
+        "denoise": 1
+      }
+    },
+    "23": {
+      "class_type": "LTXVSeparateAVLatent",
+      "inputs": {
+        "av_latent": [
+          "13",
+          1
+        ]
+      }
+    },
+    "29": {
+      "class_type": "MinimaxH3LatentUpscaler3D",
+      "inputs": {
+        "latent": [
+          "23",
+          0
+        ],
+        "model_name": "minimax_h3_latent_upscaler_3d_fp16.safetensors",
+        "mode": "scale by multiplier",
+        "mode.scale": 2,
+        "align": 32,
+        "enable_temporal_chunking": true,
+        "force_unload": true,
+        "device": "cuda",
+        "precision": "fp16"
+      }
+    },
+    "30": {
+      "class_type": "LTXVConcatAVLatent",
+      "inputs": {
+        "video_latent": [
+          "29",
+          0
+        ],
+        "audio_latent": [
+          "23",
+          1
+        ]
+      }
+    },
+    "31": {
+      "class_type": "MMH3SplitUpscale",
+      "inputs": {
+        "model": [
+          "79",
+          0
+        ],
+        "conditioning": [
+          "9",
+          0
+        ],
+        "latent": [
+          "30",
+          0
+        ],
+        "noise": [
+          "19",
+          0
+        ],
+        "sampler": [
+          "21",
+          0
+        ],
+        "sigmas": [
+          "45",
+          0
+        ],
+        "negative": [
+          "40",
+          0
+        ],
+        "temporal_split_param": [
+          "34",
+          0
+        ],
+        "cfg": 1,
+        "seam_polish": "off",
+        "color_match": true
+      }
+    },
+    "34": {
+      "class_type": "MMH3TemporalSplitParamsV10",
+      "inputs": {
+        "chunk_frames": 124,
+        "temporal_overlap_frames": 22,
+        "anchor_strength": 0.999,
+        "motion_anchor_frames": "22",
+        "identity_anchor_frames": 24
+      }
+    },
+    "40": {
+      "class_type": "ConditioningZeroOut",
+      "inputs": {
+        "conditioning": [
+          "9",
+          0
+        ]
+      }
+    },
+    "45": {
+      "class_type": "ManualSigmas",
+      "inputs": {
+        "sigmas": "0.5064, 0.3781, 0.2323, 0.0889, 0.0000"
+      }
+    },
+    "46": {
+      "class_type": "VAEDecodeAudio",
+      "inputs": {
+        "samples": [
+          "31",
+          0
+        ],
+        "vae": [
+          "3",
+          0
+        ]
+      }
+    },
+    "47": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": [
+          "31",
+          0
+        ],
+        "vae": [
+          "4",
+          0
+        ]
+      }
+    },
+    "57": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF1.png"
+      }
+    },
+    "65": {
+      "class_type": "LoraLoaderModelOnly",
+      "inputs": {
+        "model": [
+          "8",
+          0
+        ],
+        "lora_name": "Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors",
+        "strength_model": 0.5
+      }
+    },
+    "66": {
+      "class_type": "ComfyMathExpression",
+      "inputs": {
+        "expression": "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17",
+        "values.a": [
+          "67",
+          0
+        ]
+      }
+    },
+    "67": {
+      "class_type": "PrimitiveFloat",
       "inputs": {
         "value": 8
+      }
+    },
+    "78": {
+      "class_type": "LoraLoaderModelOnly",
+      "inputs": {
+        "model": [
+          "65",
+          0
+        ],
+        "lora_name": "Minimax\\minimax_h3_singularity_v2_lora_avg_rank_351_bf16.safetensors",
+        "strength_model": 0.5
+      }
+    },
+    "79": {
+      "class_type": "LoraLoaderModelOnly",
+      "inputs": {
+        "model": [
+          "78",
+          0
+        ],
+        "lora_name": "Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors",
+        "strength_model": 1
+      }
+    },
+    "113": {
+      "class_type": "CreateVideo",
+      "inputs": {
+        "images": [
+          "47",
+          0
+        ],
+        "audio": [
+          "46",
+          0
+        ],
+        "fps": 24,
+        "bit_depth": 10,
+        "color_space": "sRGB",
+        "chroma_subsampling": "422",
+        "codec": "none"
+      }
+    },
+    "114": {
+      "class_type": "SaveVideo",
+      "inputs": {
+        "video": [
+          "113",
+          0
+        ],
+        "filename_prefix": "agent_test/P2",
+        "format": "mov",
+        "format.codec": "prores",
+        "codec": "auto"
+      }
+    },
+    "206": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF2.png"
+      }
+    },
+    "209": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF3.png"
       }
     }
   }
