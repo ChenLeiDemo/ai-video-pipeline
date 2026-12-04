@@ -289,13 +289,19 @@ async function main() {
   if (DRY) {
     console.log(`Dry-run: 共 ${plan.jobs.length} 段（mode=${PASS2 ? 'pass2' : 'pass1'}, prefix=${PREFIX}, assets=${ASSETS}）`);
     for (const job of plan.jobs) {
+      if (job.kind === 'image') {
+        const m = job.image ?? {};
+        const missing = (m.refs ?? []).filter(r => { try { resolveRef(r); return false; } catch { return true; } });
+        console.log(`  ${job.id} | image ${m.width ?? "?"}x${m.height ?? "?"} | refs=${(m.refs ?? []).join(",")} | prompt=${String(m.prompt ?? "").length}c | useFor=${job.useFor ?? "-"} | RUN${missing.length ? ` | MISSING:${missing.join(",")}` : ""}`);
+        continue;
+      }
       const v = job.video;
       const calcF = v ? framesFor(v.seconds) : 0;
       const archiveHit = job.archiveDir ? fs.readdirSync(job.archiveDir).find(f => /\.(mov|mp4)$/i.test(f)) : null;
       const outHit = findExisting(job.id, VIDEO_KIND);
       const status = (archiveHit || outHit) && !FORCE ? `SKIP(${archiveHit || path.basename(outHit)})` : 'RUN';
       const missingRefs = v ? v.refs.filter(r => {
-        if (r === '@tail' || r === '@kf') return false;
+        if (r === '@tail' || r === '@kf' || r === '@plate') return false;
         try { resolveRef(r); return false; } catch { return true; }
       }) : [];
       const ff = job.firstFrame ?? (job.tail ? { mode: 'tail', from: job.tail } : null);
