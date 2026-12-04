@@ -345,6 +345,32 @@ async function main() {
       continue;
     }
 
+    // 站位图作业（kind: image）：只出图，不出视频
+    if (job.kind === 'image' && job.image) {
+      const reused = findExisting(job.id, 'PLATE');
+      if (reused && !FORCE) {
+        done[job.id] = { png: reused };
+        log(`  复用站位图 ${path.basename(reused)}`);
+        report.push({ id: job.id, stage: 'plate', file: reused, skipped: true });
+        continue;
+      }
+      for (const r of job.image.refs) await ensure(r);
+      const g = buildImage({ ...job, seed });
+      const gp = path.join(process.cwd(), `${job.id}_plate.json`);
+      fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
+      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(job.image.refs.length)], { encoding: 'utf8' });
+      if (chk.status !== 0) throw new Error(`站位图校验失败
+${chk.stdout}${chk.stderr}`);
+      const id = await submit(g);
+      const r = await wait(id, 900);
+      const file = r.files.find(f => /.png$/i.test(f.name));
+      if (!file) throw new Error(`${job.id}: 站位图无 PNG 产物`);
+      done[job.id] = { png: file.abs };
+      log(`  站位图 ${path.basename(file.abs)} ${r.secs}s（给 ${job.useFor ?? '?'} 用）`);
+      report.push({ id: job.id, stage: 'plate', file: file.abs, secs: r.secs });
+      continue;
+    }
+
     // 母图
     let kf = null;
     if (job.image) {
@@ -426,6 +452,10 @@ async function main() {
         if (ref === '@kf') {
           if (!kf) throw new Error(`${job.id}: 用了 @kf 但没有生成母图`);
           refs.push(path.basename(kf));
+        } else if (ref === '@plate') {
+          const platePng = done[`${job.id}_plate`]?.png;
+          if (!platePng) throw new Error(`${job.id}: 用了 @plate 但站位图作业没有产出`);
+          refs.push(path.basename(platePng));
         } else if (ref === '@tail' || ref === '@staging') {
           if (!tail) throw new Error(`${job.id}: 用了 ${ref} 但 firstFrame 没给 from`);
           refs.push(tail);
