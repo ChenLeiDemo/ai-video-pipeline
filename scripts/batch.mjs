@@ -298,7 +298,8 @@ async function main() {
         if (r === '@tail' || r === '@kf') return false;
         try { resolveRef(r); return false; } catch { return true; }
       }) : [];
-      const tailTag = job.tail ? ` | tail=${job.tail}(${job.tailMode || 'hard'})` : '';
+      const ff = job.firstFrame ?? (job.tail ? { mode: 'tail', from: job.tail } : null);
+      const tailTag = ff && ff.mode !== 'none' ? ` | firstFrame=${ff.mode}:${ff.from ?? '?'}(${ff.tailMode || job.tailMode || 'hard'})` : '';
       const overLimit = !PASS2 && calcF > 192 ? ' | EXCEEDS_P1_192F(need --pass2)' : '';
       console.log(`  ${job.id} | ${v?.seconds}s (${calcF}f) | ${v?.aspectRatio || 'default'} | refs=${v?.refs.join(',')}${tailTag} | prompt=${v?.prompt.length}c | ${status}${overLimit}${missingRefs.length ? ' | MISSING:' + missingRefs.join(',') : ''}`);
     }
@@ -404,25 +405,29 @@ async function main() {
         continue;
       }
 
-      // 尾帧抽取与上传（仅在真正需要跑视频时执行）
+      // 首帧来源：优先读 firstFrame（comfy-production 2.3+），兼容旧的 job.tail
+      const firstFrame = job.firstFrame
+        ?? (job.tail ? { mode: 'tail', from: job.tail, tailMode: job.tailMode || 'hard' } : null);
+      const tailSourceId = firstFrame?.mode && firstFrame.mode !== 'none' ? (firstFrame.from ?? job.tail ?? null) : null;
       let tail = null;
-      if (job.tail) {
-        const src = findTailSource(job.tail);
-        if (!src) throw new Error(`${job.id}: 找不到 ${job.tail} 的成片，请把它排在前面或先产出 ${job.tail}`);
+      if (tailSourceId) {
+        const src = findTailSource(tailSourceId);
+        if (!src) throw new Error(`${job.id}: 找不到 ${tailSourceId} 的成片，请把它排在前面或先产出 ${tailSourceId}`);
         const out = path.join(process.cwd(), `${job.id}_tail.png`);
         const r = spawnSync(FF, ['-y', '-hide_banner', '-loglevel', 'error', '-sseof', '-0.2', '-i', src, '-frames:v', '1', out]);
         if (r.status !== 0) throw new Error(`${job.id}: 抽尾帧失败`);
         await upload(out, `${job.id}_tail.png`);
         tail = `${job.id}_tail.png`;
-        log(`  尾帧来自 ${job.tail}（${job.tailMode || 'hard'}，源：${path.basename(src)}）`);
+        const modeLabel = firstFrame.mode === 'staging' ? '站位参考' : '首帧续接';
+        log(`  ${modeLabel}来自 ${tailSourceId}（${firstFrame.tailMode || job.tailMode || 'hard'}，源：${path.basename(src)}）`);
       }
       const refs = [];
       for (const ref of job.video.refs) {
         if (ref === '@kf') {
           if (!kf) throw new Error(`${job.id}: 用了 @kf 但没有生成母图`);
           refs.push(path.basename(kf));
-        } else if (ref === '@tail') {
-          if (!tail) throw new Error(`${job.id}: 用了 @tail 但没配置 tail`);
+        } else if (ref === '@tail' || ref === '@staging') {
+          if (!tail) throw new Error(`${job.id}: 用了 ${ref} 但 firstFrame 没给 from`);
           refs.push(tail);
         } else {
           refs.push(await ensure(ref));
