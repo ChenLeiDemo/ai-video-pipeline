@@ -434,7 +434,7 @@ ${chk.stdout}${chk.stderr}`);
       // 首帧来源：优先读 firstFrame（comfy-production 2.3+），兼容旧的 job.tail
       const firstFrame = job.firstFrame
         ?? (job.tail ? { mode: 'tail', from: job.tail, tailMode: job.tailMode || 'hard' } : null);
-      const tailSourceId = firstFrame?.mode && firstFrame.mode !== 'none' ? (firstFrame.from ?? job.tail ?? null) : null;
+      const tailSourceId = firstFrame?.mode === 'tail' ? (firstFrame.from ?? job.tail ?? null) : null;
       let tail = null;
       if (tailSourceId) {
         const src = findTailSource(tailSourceId);
@@ -444,8 +444,7 @@ ${chk.stdout}${chk.stderr}`);
         if (r.status !== 0) throw new Error(`${job.id}: 抽尾帧失败`);
         await upload(out, `${job.id}_tail.png`);
         tail = `${job.id}_tail.png`;
-        const modeLabel = firstFrame.mode === 'staging' ? '站位参考' : '首帧续接';
-        log(`  ${modeLabel}来自 ${tailSourceId}（${firstFrame.tailMode || job.tailMode || 'hard'}，源：${path.basename(src)}）`);
+        log(`  首帧续接来自 ${tailSourceId}（${firstFrame.tailMode || job.tailMode || 'hard'}，源：${path.basename(src)}）`);
       }
       const refs = [];
       for (const ref of job.video.refs) {
@@ -456,7 +455,7 @@ ${chk.stdout}${chk.stderr}`);
           const platePng = done[`${job.id}_plate`]?.png;
           if (!platePng) throw new Error(`${job.id}: 用了 @plate 但站位图作业没有产出`);
           refs.push(path.basename(platePng));
-        } else if (ref === '@tail' || ref === '@staging') {
+        } else if (ref === '@tail') {
           if (!tail) throw new Error(`${job.id}: 用了 ${ref} 但 firstFrame 没给 from`);
           refs.push(tail);
         } else {
