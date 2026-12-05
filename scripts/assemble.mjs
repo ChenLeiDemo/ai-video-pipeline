@@ -223,8 +223,9 @@ if (Math.abs(Number(best.input_i) - lufs) > 1) {
   console.log(`  注意：目标 ${lufs} LUFS 未达成。源素材过轻/动态范围过大时，限幅到 ${tp} dBTP 后就压不动了，需先做压缩或重出音频。`);
 }
 
-// EDL
+// EDL（plan.edl 与 clips[].file 一样是相对 plan 目录的路径，按 ROOT 解析，不按 cwd）
 if (plan.edl) {
+  const edlPath = path.resolve(ROOT, plan.edl);
   const edl = [`TITLE: ${plan.output?.title ?? path.basename(outFile)}`, 'FCM: NON-DROP FRAME', ''];
   let rec = 0, idx = 1;
   const push = (name, frames) => {
@@ -234,8 +235,9 @@ if (plan.edl) {
   };
   if (leadFrames) push('BLACK.mp4', leadFrames);
   for (const c of plan.clips) push(`${c.id}.mp4`, framesById.get(c.id));
-  fs.writeFileSync(plan.edl, edl.join('\n') + '\n', 'utf8');
-  console.log('  EDL', plan.edl);
+  fs.mkdirSync(path.dirname(edlPath), { recursive: true });
+  fs.writeFileSync(edlPath, edl.join('\n') + '\n', 'utf8');
+  console.log('  EDL', edlPath);
 }
 
 const out = probe(FF, outFile);

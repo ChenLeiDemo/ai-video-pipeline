@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// 批量执行：支持 plan.json 或直接吃 comfy-production 1.1.0 导出的投产包目录（--production-dir）
-// 默认走 h3_pass1.json（0.7MP 一采单出，≤8s/192帧）；>8s 长镜头加 --pass2 切回 h3_pass2.json
+// 批量执行：支持 plan.json，或直接吃投产包目录（--production-dir）
+// 投产包目录优先读包内 batch-plan.json（comfy-production 2.1 作业级契约：分片作业、站位图、
+// 逐作业 renderMode / expectedFrames）；目录里没有 batch-plan.json 才回退解析段卡 index.md（1.x 旧包）。
+// 直接把 batch-plan.json 当 plan 文件传入等价。默认走 h3_pass1.json（0.7MP 一采单出，≤8s/192帧）；
+// 旧包 >8s 长镜头加 --pass2 切回 h3_pass2.json（新版包照作业 renderMode 执行，不看 --pass2）
 // 用法:
 //   node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--pass2] [--force]
 //   node batch.mjs --production-dir DIR [--assets DIR] [--only E01-03,E01-04] [--prefix EP01] [--pass2] [--dry] [--force]
@@ -26,7 +29,7 @@ const val = (name, dflt) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : dflt;
 };
 const has = name => args.includes(name);
-const VALUE_FLAGS = new Set(['--prefix', '--assets', '--base', '--timeout', '--production-dir', '--only']);
+const VALUE_FLAGS = new Set(['--prefix', '--assets', '--base', '--timeout', '--production-dir', '--only', '--out']);
 let planFile = null;
 for (let i = 0; i < args.length; i++) {
   if (VALUE_FLAGS.has(args[i])) { i++; continue; }
@@ -222,6 +225,25 @@ function buildVideo(job, refs, pass2 = PASS2) {
   return g;
 }
 
+// 投产包目录的入口：2.1 包自带 batch-plan.json（作业级），优先直接读它；
+// 按段卡 index.md 解析只作 1.x 旧包的回退——新包的段卡是给人看的执行说明（段级时长/帧数），
+// 拿它当作业会把已切好的分片重新合并成超限长段（dry 里表现为全段 EXCEEDS_P1_192F）。
+function loadProductionPlan(dir) {
+  const bpPath = path.join(path.resolve(dir), 'batch-plan.json');
+  if (fs.existsSync(bpPath)) {
+    const plan = JSON.parse(fs.readFileSync(bpPath, 'utf8'));
+    if (Array.isArray(plan.jobs) && plan.jobs.length) {
+      if (ONLY) {
+        plan.jobs = plan.jobs.filter(j =>
+          ONLY.has(j.parentSegmentId) || ONLY.has(j.id)
+          || [...ONLY].some(s => j.id.startsWith(`${s}_`)));
+      }
+      return plan;
+    }
+  }
+  return parseProductionDir(dir);
+}
+
 function parseProductionDir(dir) {
   const absDir = path.resolve(dir);
   if (!fs.existsSync(absDir)) throw new Error(`投产包目录不存在: ${absDir}`);
@@ -317,7 +339,7 @@ async function main() {
     console.error('用法:\n  node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--pass2] [--force]\n  node batch.mjs --production-dir DIR [--assets DIR] [--only E01-03,E01-04] [--prefix EP01] [--pass2] [--dry] [--force]');
     return 1;
   }
-  const plan = PROD_DIR ? parseProductionDir(PROD_DIR) : JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  const plan = PROD_DIR ? loadProductionPlan(PROD_DIR) : JSON.parse(fs.readFileSync(planFile, 'utf8'));
   if (!Array.isArray(plan.jobs) || !plan.jobs.length) throw new Error('plan 缺 jobs[]');
   // 契约识别：新版包（comfy-production 2.1+）逐作业自带 renderMode / expectedFrames；旧包走 legacy_pass2
   V21 = Number(plan.schemaVersion) >= 2.1 && plan.executorContract === 'ai-video-pipeline-batch-plan';

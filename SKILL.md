@@ -30,10 +30,10 @@ curl -s 127.0.0.1:8188/object_info/LoadImage   # image 列表里要有模板中�
 
 ## 2. 每镜执行链（默认直吃 `comfy-production` 投产包）
 
-对上游 `production-E##/` 里的每个 `E##-##/index.md`：
+对上游 `production-E##/` 投产包：2.1 包以包内 `batch-plan.json` 的作业为执行单位（分片级，段卡 `index.md` 只是给人看的执行说明，不要拿段级时长/帧数当作业）；没有 batch-plan.json 的 1.x 旧包才按每个 `E##-##/index.md` 段卡执行。
 
 1. **备资产母稿（仅首次）**：新角色/场景/道具母稿走 §3（MOSS 文生图），**出图后必须先过 §8 资产图严格质检，不合格重抽，禁止带病入库**，定稿命名为 `<编号>.png`（如 `S04.png`、`C01.png`）。
-2. **默认 0.7MP 一采 + RTX VSR 2× 直出 Ref2VA 视频**：直接用 `scripts/batch.mjs --production-dir <DIR> --assets <ASSETS>` 读取 `E##-##/index.md` 的喂图清单、秒数/帧数与提示词，默认走 `templates/h3_pass1.json` 一采 + `201 RTXVideoSuperResolution` 2× 直出（`1280×2304` 竖屏 / `2304×1280` 横屏，上限 `8s / 192 帧`，§5/§6），**无需逐镜先跑 Qwen 生关键帧**；仅当镜头 `> 8s`（`> 192 帧`）时加 `--pass2` 切回 `templates/h3_pass2.json`。
+2. **默认 0.7MP 一采 + RTX VSR 2× 直出 Ref2VA 视频**：用 `scripts/batch.mjs --production-dir <DIR> --assets <ASSETS>`（目录里有 batch-plan.json 时自动读它，直接传 batch-plan.json 文件等价），默认走 `templates/h3_pass1.json` 一采 + `201 RTXVideoSuperResolution` 2× 直出（`1280×2304` 竖屏 / `2304×1280` 横屏，一采上限 `8s / 192 帧`，§5/§6），**无需逐镜先跑 Qwen 生关键帧**；新版包逐作业照 `renderMode` 执行、超限分片生产侧已切好，**不要加 `--pass2`**；`--pass2` 只对旧包的 >8s 长镜头有效（切回 `templates/h3_pass2.json`）。
 3. **可选锚图（仅少数段）**：仅当投产卡显式指定 `anchorFrame`（或同角色换装/局部修复）时，才按 §4 跑 Qwen 多图编辑并过 §8 关键帧质检。
 4. **质检与归档**：成片自动过 `verify_output`（时长/帧数/音轨）并抽帧质检（§8）；不通过只换 `15.seed`，最多 3 次；通过即归档进 `E##-##/<id>_p1.mp4`（或二采 `<id>_p2.mov`），由于一采成片已内置 2× VSR 到 `1280×2304`，后续 `assemble-plan.json` 总装只需保持原尺寸或下采样至 1080p，无需再放大（§9）。
 5. **可选尾帧接力**：投产卡声明 `tailFrom` 时，从上游段成片抽末帧（`-sseof -0.2`）作为本段 `Picture 1`。
@@ -203,18 +203,18 @@ node scripts/assemble.mjs plan.json         # 实际总装（--reuse 复用已�
 - 路径用环境变量覆盖，不改代码：`COMFY_BASE`、`COMFY_INPUT`、`COMFY_OUTPUT`、`COMFY_FFMPEG`（默认值见 `reference/constants.md`）。
 - 自检：`node scripts/check_graph.mjs templates/h3_pass1.json` 应当**失败**并列出 `占位符未填: …`，失败即说明脚本在工作。
 
-## 13. 批量与校验（直接执行 `comfy-production 1.1.0` 投产包）
+## 13. 批量与校验（直接执行 `comfy-production` 投产包）
 
-`scripts/batch.mjs` 支持直接消费上游 `comfy-production` 导出的投产包目录（`production-E01/`，内含 `E01-xx/index.md`），内置：自动解析喂图清单（1～8 张）与秒数/帧数/提示词、**默认走 `h3_pass1.json` 一采直出**（>8s 可加 `--pass2` 切回二采）、断点续跑（跳过已产出段）、产物校验（时长/帧数/音轨）、以及自动归档回对应 `E01-xx/` 目录。
+`scripts/batch.mjs` 支持直接消费上游 `comfy-production` 导出的投产包目录（`production-E01/`）：目录里有 `batch-plan.json`（2.1）时按作业级契约执行（分片作业、站位图作业、逐作业 `renderMode` / `expectedFrames`，详见 README「新版投产包」节）；没有时回退解析 `E01-xx/index.md` 段卡（1.x 旧包）。内置：断点续跑（跳过已产出作业）、产物校验（时长/帧数/音轨）、新版产物按 `<out>/<作业id>/<作业id>_p1.mp4` 落盘供总装逐字读取。
 
 ```bash
-# 先 dry-run 核对全部段卡、参考图与跳过状态
+# 先 dry-run 核对全部作业、参考图与跳过状态（新版包应报作业级清单，不是段级）
 node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --dry
 
-# 跑指定几段（自动跳过已归档的段）
+# 跑指定几段（新版包按段号筛出该段的站位图＋全部分片；自动跳过已产出的作业）
 node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --only E01-03,E01-04
 
-# 跑整集（默认一采；若含 >8s 长镜头需要走二采则加 --pass2）
+# 跑整集（新版包照作业 renderMode 执行，不要加 --pass2；--pass2 只对旧包 >8s 长镜头有效）
 node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --prefix EP01
 ```
 

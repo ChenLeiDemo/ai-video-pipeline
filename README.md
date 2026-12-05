@@ -67,6 +67,8 @@ node scripts/batch.mjs plan.json --assets ./assets --prefix EP01
 
 ```bash
 node scripts/batch.mjs production-E01/batch-plan.json --assets <母稿目录> --prefix E01
+# 等价写法：--production-dir 指向包目录时自动优先读包内 batch-plan.json（段卡解析只作 1.x 旧包回退）
+node scripts/batch.mjs --production-dir production-E01 --assets <母稿目录> --prefix E01
 node scripts/assemble.mjs production-E01/assemble-plan.json --dir <产物根>
 ```
 
