@@ -25,7 +25,7 @@
     "2": {
       "class_type": "CLIPLoader",
       "inputs": {
-        "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+        "clip_name": "qwen3vl_8b_int8_convrot_uc.safetensors",
         "type": "qwen_image",
         "device": "default"
       }
@@ -167,6 +167,22 @@
         "image_04": [
           "321",
           0
+        ],
+        "image_05": [
+          "322",
+          0
+        ],
+        "image_06": [
+          "323",
+          0
+        ],
+        "image_07": [
+          "324",
+          0
+        ],
+        "image_08": [
+          "325",
+          0
         ]
       }
     },
@@ -232,6 +248,82 @@
       "inputs": {
         "图像": [
           "141",
+          0
+        ],
+        "限制模式": "长边",
+        "最小尺寸": 768,
+        "最大尺寸": 2048,
+        "整除数": 32
+      }
+    },
+    "142": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF5.png"
+      }
+    },
+    "143": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF6.png"
+      }
+    },
+    "144": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF7.png"
+      }
+    },
+    "145": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "REPLACE_WITH_REF8.png"
+      }
+    },
+    "322": {
+      "class_type": "图像缩放范围孤海",
+      "inputs": {
+        "图像": [
+          "142",
+          0
+        ],
+        "限制模式": "长边",
+        "最小尺寸": 768,
+        "最大尺寸": 2048,
+        "整除数": 32
+      }
+    },
+    "323": {
+      "class_type": "图像缩放范围孤海",
+      "inputs": {
+        "图像": [
+          "143",
+          0
+        ],
+        "限制模式": "长边",
+        "最小尺寸": 768,
+        "最大尺寸": 2048,
+        "整除数": 32
+      }
+    },
+    "324": {
+      "class_type": "图像缩放范围孤海",
+      "inputs": {
+        "图像": [
+          "144",
+          0
+        ],
+        "限制模式": "长边",
+        "最小尺寸": 768,
+        "最大尺寸": 2048,
+        "整除数": 32
+      }
+    },
+    "325": {
+      "class_type": "图像缩放范围孤海",
+      "inputs": {
+        "图像": [
+          "145",
           0
         ],
         "限制模式": "长边",

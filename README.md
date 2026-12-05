@@ -60,6 +60,23 @@ node scripts/assemble.mjs assemble_plan.json         # --reuse 复用已标准�
 node scripts/batch.mjs plan.json --assets ./assets --prefix EP01
 ```
 
+
+## 新版投产包（comfy-production 2.1+）直接执行
+
+包头带 `schemaVersion: "2.1"` + `executorContract: "ai-video-pipeline-batch-plan"` 时，执行器按包内契约跑，不再看 `--pass2`：
+
+```bash
+node scripts/batch.mjs production-E01/batch-plan.json --assets <母稿目录> --prefix E01
+node scripts/assemble.mjs production-E01/assemble-plan.json --dir <产物根>
+```
+
+- 作业级：`renderMode`（`h3_pass1` / `h3_pass2`）逐作业照标执行，`requiresPass2` 生产侧已判好，不要再按秒数自己改档。
+- 帧数：用 `video.expectedFrames` 逐字落图（`66.expression` 直接写数字），不再按秒数重算 17k+5。
+- 参考图：`refs` 里的 `@plate` 取同名 `*_plate` 站位图作业产出，`@tail` 取 `firstFrame.from` 的尾帧，`dedupeFrames` 生成阶段不裁（总装按 `trimTail` 单边扣）。
+- 产物：`<out>/<作业id>/<作业id>_p1.mp4`（`--out` 可改，默认 `ComfyUI/output/<prefix>`），总装按 `assemble-plan.json` 的 `file` 字段逐字读，`--dir` 指产物根。
+- 无 `schemaVersion` 的旧包继续走 `legacy_pass2`（段级 + `--pass2` 二采），两条路互不影响。
+不给 `--assets` 时脚本会自己找：当前目录（或 `--production-dir` 的上一级）下的 `05-资产/母稿` → `05-资产` → 当前目录。
+
 `plan.json` 示例见 `examples/plan.example.json`：`t2i` 直接出资产，`image` 出母图，`video` 出成片，`@kf` / `@tail` 引用本镜母图与指定段末帧。
 
 ## 分辨率说明

@@ -94,7 +94,11 @@ async function main() {
     const wired = Object.keys(g['125'].inputs || {}).filter(k => /^image_\d\d$/.test(k)).length;
     const tagged = maxTag(/<image(\d+)>/g);
     if (wired === 0) warn('125 没有接任何参考图，会退化成文生图');
-    if (wired !== tagged && !raw.includes('REPLACE_WITH')) err(`生图参考图数量不一致：已接 ${wired} 张，提示词里最大 <image${tagged}>`);
+        // 站位图/母图提示词可以只靠接线顺序喂图（comfy-production 的 blockingPlate 就不写 <imageN>），无标注时降级为提示
+    if (wired !== tagged && !raw.includes('REPLACE_WITH')) {
+      if (tagged === 0) warn(`提示词没有 <imageN> 标注，按接线顺序喂 ${wired} 张参考图`);
+      else err(`生图参考图数量不一致：已接 ${wired} 张，提示词里最大 <image${tagged}>`);
+    }
     const expect = val('--images', null);
     if (expect && Number(expect) !== wired) err(`预期参考图 ${expect} 张，实际接 ${wired} 张`);
   }

@@ -14,7 +14,7 @@ const planFile = args.find(a => !a.startsWith('--'));
 const DRY = args.includes('--dry');
 const REUSE = args.includes('--reuse');
 if (!planFile) {
-  console.error('用法: node assemble.mjs plan.json [--dry] [--reuse]');
+  console.error('用法: node assemble.mjs assemble-plan.json [--dir ROOT] [--dry] [--reuse]');
   process.exit(1);
 }
 
@@ -31,7 +31,10 @@ const grain = plan.grade?.grain ?? 0;
 const vignette = plan.grade?.vignette ?? false;
 const lufs = plan.audio?.lufs ?? -14;
 const tp = plan.audio?.truePeak ?? -1;
-const outFile = plan.output?.file;
+// clips[].file / output.file 都按 --dir（默认 plan 所在目录）逐字解析，不自己拼路径
+const ROOT = path.resolve((() => { const i = args.indexOf('--dir'); return i >= 0 ? args[i + 1] : null; })() || path.dirname(path.resolve(planFile)));
+for (const c of plan.clips) c.file = path.resolve(ROOT, c.file);
+const outFile = plan.output?.file ? path.resolve(ROOT, plan.output.file) : null;
 if (!outFile) { console.error('plan.output.file 必填'); process.exit(1); }
 
 const build = path.join(path.dirname(outFile), '_build');
