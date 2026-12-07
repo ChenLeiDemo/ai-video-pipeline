@@ -5,7 +5,7 @@ description: 用本地 ComfyUI 的 REST API 按分镜文档投产 AI 短剧：Qw
 
 # ComfyUI 短剧投产（API 执行版）
 
-纯执行层：驱动本地 ComfyUI 按上游 `comfy-production 1.1.0` 导出的投产包（`production-E##/`）串行出片。**上游 `ai-drama-skills` 负责全部前期（大纲/角色/美术/剧本/站位/分镜/投产卡与提示词），本技能不改戏、不改分镜、不重写提示词，只管"怎么跑、怎么验、怎么归档"。**
+纯执行层：驱动本地 ComfyUI 按上游 `comfy-production 2.5.0` 导出的投产包（`production-E##/`，V2.1 `batch-plan.json` 作业级契约）串行出片。**上游 `ai-drama-skills` 负责全部前期（大纲/角色/美术/剧本/站位/分镜/投产卡与提示词），本技能不改戏、不改分镜、不重写提示词，只管"怎么跑、怎么验、怎么归档"。**
 
 ## 0. 五条铁律
 
@@ -68,8 +68,8 @@ node scripts/comfy_run.mjs ch01.json --timeout 300
 | 字段 | 填什么 |
 |---|---|
 | `83.value` | 分镜文档「编辑提示词」整段，原样 |
-| `54/127/129/141.image` | 本项目参考图文件名（现为 `REPLACE_WITH_REF*` 占位）；**用几张就留几个 LoadImage + 318..321 + `125.image_0N`，其余删掉** |
-| `125.image_01..0N` | 与文档 `<image1..N>` 一一对应，**数量必须相等** |
+| `54/127/129/141/142/143/144/145.image` | 本项目参考图文件名（现为 `REPLACE_WITH_REF*` 占位）；**使用几张就留几个 LoadImage + 318..325 + `125.image_0N`，其余删掉**（最多支持 8 槽） |
+| `125.image_01..0N` | 与文档 `<image1..N>` 一一对应，**数量必须相等**（上游 `blockingPlate` 已由编译器将 `<Picture N>` 机械转写为 `<imageN>`） |
 | `67.noise_seed` | 换卡就换整数 |
 | `64.filename_prefix` | `EP01/KF-05A` 之类 |
 | `125.latent_width/height` | 默认 1376×768；单图局部修复可用 1024×576 |
@@ -247,7 +247,7 @@ node scripts/verify_output.mjs out.mp4 --frames 192 --audio --width 1280 --heigh
 ## 文件地图
 
 - `templates/moss_t2i.json` — 17 节点，Moody Moss V5 Spectrum 文生图（1080p 双阶段精修，资产定妆照/场景）
-- `templates/qwen_edit.json` — 24 节点，4 参考图编辑
+- `templates/qwen_edit.json` — 32 节点，支持 1–8 参考图编辑
 - `templates/h3_pass1.json` — 27 节点，**默认** 0.7MP 一采 + `RTXVideoSuperResolution` 2× 直出（`1280×2304` / `2304×1280`，`mp4/h264`，≤8s）
 - `templates/h3_pass2.json` — 34 节点，**备选**一采 + 二采分块直出（>8s 长镜头用，另有 4 份 `h3_pass2_*.json` 底模对比模板）
 - `scripts/check_graph.mjs` — 提交前校验（占位符/类/必填/连线/参考图数/帧数/分块/前缀）

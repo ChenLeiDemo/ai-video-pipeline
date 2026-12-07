@@ -14,9 +14,9 @@ import { spawnSync } from 'node:child_process';
 import { probe } from './probe.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const BASE = (process.env.COMFY_BASE || 'http://127.0.0.1:8188').replace(/\/$/, '');
 const INPUT = process.env.COMFY_INPUT || 'D:/ComfyUI_windows_portable/ComfyUI/input';
 const OUTPUT = process.env.COMFY_OUTPUT || 'D:/ComfyUI_windows_portable/ComfyUI/output';
+const POLL_MS = Math.max(50, Number(process.env.COMFY_POLL_MS) || 5000);
 const FF = process.env.COMFY_FFMPEG
   || 'D:/ComfyUI_windows_portable/python_embeded/Lib/site-packages/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe';
 const QWEN_SLOT = { 1: ['54', '318'], 2: ['127', '319'], 3: ['129', '320'], 4: ['141', '321'], 5: ['142', '322'], 6: ['143', '323'], 7: ['144', '324'], 8: ['145', '325'] };
@@ -35,6 +35,8 @@ for (let i = 0; i < args.length; i++) {
   if (VALUE_FLAGS.has(args[i])) { i++; continue; }
   if (!args[i].startsWith('--') && !planFile) { planFile = args[i]; break; }
 }
+
+const BASE = val('--base', process.env.COMFY_BASE || 'http://127.0.0.1:8188').replace(/\/$/, '');
 
 const PROD_DIR = val('--production-dir', null);
 const ONLY = val('--only', null) ? new Set(val('--only', '').split(',').map(s => s.trim()).filter(Boolean)) : null;
@@ -114,23 +116,48 @@ async function upload(filePath, name) {
   const fd = new FormData();
   fd.append('image', new Blob([fs.readFileSync(filePath)]), name);
   fd.append('type', 'input');
+  fd.append('overwrite', 'true');
   const res = await fetch(`${BASE}/upload/image`, { method: 'POST', body: fd });
   if (!res.ok) throw new Error(`上传 ${name} 失败 HTTP ${res.status}`);
   inputList.add(name);
   log(`  上传 ${name}`);
 }
+// 本次批跑前序作业已产出的文件（同计划链式资产优先于旧 ASSETS，且新产出强制重传到 ComfyUI input）
+const producedInRun = new Map();
+function samePath(a, b) {
+  const pa = path.resolve(a);
+  const pb = path.resolve(b);
+  return process.platform === 'win32' ? pa.toLowerCase() === pb.toLowerCase() : pa === pb;
+}
+function recordProduced(filePath, relArchive, fresh) {
+  const rec = { path: filePath, fresh: Boolean(fresh) };
+  producedInRun.set(path.basename(filePath), rec);
+  if (relArchive) {
+    producedInRun.set(relArchive, rec);
+    producedInRun.set(path.basename(relArchive), rec);
+  }
+  return rec;
+}
 function resolveRef(ref) {
+  const hit = producedInRun.get(ref) || producedInRun.get(path.basename(ref));
+  if (hit && fs.existsSync(hit.path)) return hit.path;
   if (path.isAbsolute(ref) && fs.existsSync(ref)) return ref;
-  for (const dir of [ASSETS, INPUT]) {
+  for (const dir of [ASSETS, OUT_ROOT, INPUT]) {
+    if (!dir) continue;
     const p = path.join(dir, ref);
     if (fs.existsSync(p)) return p;
   }
   throw new Error(`参考图找不到: ${ref}`);
 }
 async function ensure(ref) {
+  const hit = producedInRun.get(ref) || producedInRun.get(path.basename(ref));
   const p = resolveRef(ref);
   const name = path.basename(p);
-  if (!(inputList.has(name) && fs.existsSync(path.join(INPUT, name)))) await upload(p, name);
+  const mustUpload = Boolean(hit && hit.path === p && hit.fresh);
+  if (mustUpload || !(inputList.has(name) && fs.existsSync(path.join(INPUT, name)))) {
+    await upload(p, name);
+    if (hit && hit.path === p) hit.fresh = false;
+  }
   return name;
 }
 
@@ -146,7 +173,7 @@ async function wait(id, timeoutSec) {
   const started = Date.now();
   const deadline = started + timeoutSec * 1000;
   while (Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 5000));
+    await new Promise(r => setTimeout(r, POLL_MS));
     const h = await fetch(`${BASE}/history/${id}`).then(r => r.json());
     const e = h[id];
     if (!e) continue;
@@ -173,9 +200,9 @@ function framesFor(seconds) {
   return n + ((22 - (n % 17)) % 17);
 }
 
-function buildImage(job) {
+function buildImage(job, resolvedRefs = null) {
   const g = structuredClone(tpl.qwen);
-  const refs = job.image.refs;
+  const refs = resolvedRefs ?? job.image.refs;
   if (refs.length < 1 || refs.length > 8) throw new Error(`${job.id}: 母图/站位图参考图需 1~8 张`);
   refs.forEach((name, i) => {
     const [load, resize] = QWEN_SLOT[i + 1];
@@ -216,32 +243,70 @@ function buildVideo(job, refs, pass2 = PASS2) {
     delete g['9'].inputs[`ref_images.ref_image_${i}`];
   }
   g['9'].inputs.prompt = job.video.prompt;
-  g['67'].inputs.value = job.video.seconds;
+  // expectedFrames 已是 17k+5 网格上的值：按 frames/24 反推秒数，套用原公式即得同一帧数，公式不被改动
+  g['67'].inputs.value = job.video.expectedFrames ? wantFrames / 24 : job.video.seconds;
   if (job.video.aspectRatio) g['12'].inputs.aspect_ratio = job.video.aspectRatio;
   if (job.video.megapixels) g['12'].inputs.megapixels = job.video.megapixels;
   g['15'].inputs.seed = job.video.seed ?? job.seed ?? 1;
-  g['66'].inputs.expression = job.video.expectedFrames ? String(wantFrames) : FORMULA;
+  g['66'].inputs.expression = FORMULA;
   g[pass2 ? '114' : '116'].inputs.filename_prefix = `${PREFIX}/${job.id}/${job.id}_${kind}`;
   return g;
 }
 
 // 投产包目录的入口：2.1 包自带 batch-plan.json（作业级），优先直接读它；
+// 若传入的是外层目录（如 07-投产包/），自动探测单集子目录（如 production-E01/batch-plan.json）；
 // 按段卡 index.md 解析只作 1.x 旧包的回退——新包的段卡是给人看的执行说明（段级时长/帧数），
 // 拿它当作业会把已切好的分片重新合并成超限长段（dry 里表现为全段 EXCEEDS_P1_192F）。
+function filterPlanByOnly(plan) {
+  if (ONLY && Array.isArray(plan?.jobs)) {
+    plan.jobs = plan.jobs.filter(j =>
+      ONLY.has(j.parentSegmentId) || ONLY.has(j.id)
+      || [...ONLY].some(s => j.id.startsWith(`${s}_`)));
+  }
+  return plan;
+}
+let RESOLVED_PROD_DIR = null;
 function loadProductionPlan(dir) {
-  const bpPath = path.join(path.resolve(dir), 'batch-plan.json');
+  const absDir = path.resolve(dir);
+  if (!fs.existsSync(absDir)) throw new Error(`投产包目录不存在: ${absDir}`);
+  const bpPath = path.join(absDir, 'batch-plan.json');
   if (fs.existsSync(bpPath)) {
     const plan = JSON.parse(fs.readFileSync(bpPath, 'utf8'));
     if (Array.isArray(plan.jobs) && plan.jobs.length) {
-      if (ONLY) {
-        plan.jobs = plan.jobs.filter(j =>
-          ONLY.has(j.parentSegmentId) || ONLY.has(j.id)
-          || [...ONLY].some(s => j.id.startsWith(`${s}_`)));
-      }
-      return plan;
+      RESOLVED_PROD_DIR = absDir;
+      return filterPlanByOnly(plan);
     }
   }
-  return parseProductionDir(dir);
+  // 自动探测一级子目录中的 batch-plan.json（例如 07-投产包/production-E01/batch-plan.json）
+  const entries = fs.readdirSync(absDir, { withFileTypes: true });
+  const subPlans = entries
+    .filter(d => d.isDirectory())
+    .map(d => ({ name: d.name, dir: path.join(absDir, d.name), bp: path.join(absDir, d.name, 'batch-plan.json') }))
+    .filter(x => fs.existsSync(x.bp));
+  if (subPlans.length === 1) {
+    const plan = JSON.parse(fs.readFileSync(subPlans[0].bp, 'utf8'));
+    if (Array.isArray(plan.jobs) && plan.jobs.length) {
+      RESOLVED_PROD_DIR = subPlans[0].dir;
+      return filterPlanByOnly(plan);
+    }
+  }
+  if (subPlans.length > 1) {
+    throw new Error(`目录 ${absDir} 下发现多个投产包子目录（${subPlans.map(x => x.name).join('、')}），请使用 --production-dir 指定具体子目录`);
+  }
+  // 1.x 旧包回退：检查 E##-## 段卡目录；若不存在，给出清晰的排错提示（zip 未解压 / 未运行 export）
+  const segDirs = entries.filter(d => d.isDirectory() && /^E\d+-\d+$/i.test(d.name));
+  if (!segDirs.length) {
+    const zips = entries.filter(d => d.isFile() && /\.zip$/i.test(d.name)).map(d => d.name);
+    if (zips.length) {
+      throw new Error(`目录 ${absDir} 下找不到 batch-plan.json 或 E##-## 段卡目录，但发现压缩包（${zips.join('、')}）。请先解压压缩包，或将 --production-dir 指向解压后的投产包目录`);
+    }
+    if (fs.existsSync(path.join(absDir, 'production.json'))) {
+      throw new Error(`目录 ${absDir} 下只有上游 production.json，没有导出的 batch-plan.json。请先在 ai-drama-skills 运行 comfy-production export 导出投产包目录，再传入 --production-dir`);
+    }
+    throw new Error(`目录下找不到 batch-plan.json 或 E##-## 段卡子目录: ${absDir}`);
+  }
+  RESOLVED_PROD_DIR = absDir;
+  return parseProductionDir(absDir);
 }
 
 function parseProductionDir(dir) {
@@ -330,7 +395,9 @@ function findExisting(id, kind) {
   const dir = path.join(OUTPUT, PREFIX);
   if (!fs.existsSync(dir)) return null;
   const isVideo = kind === 'p1' || kind === 'p2';
-  const hit = fs.readdirSync(dir).find(f => f.startsWith(`${id}_${kind}`) && (isVideo ? /\.(mp4|mov)$/i.test(f) : true));
+  const escId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const t2iRe = kind === '' ? new RegExp(`^${escId}_\\d+.*\\.png$`, 'i') : null;
+  const hit = fs.readdirSync(dir).find(f => (t2iRe ? t2iRe.test(f) : f.startsWith(`${id}_${kind}`)) && (isVideo ? /\.(mp4|mov)$/i.test(f) : true));
   return hit ? path.join(dir, hit) : null;
 }
 
@@ -339,21 +406,44 @@ async function main() {
     console.error('用法:\n  node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--pass2] [--force]\n  node batch.mjs --production-dir DIR [--assets DIR] [--only E01-03,E01-04] [--prefix EP01] [--pass2] [--dry] [--force]');
     return 1;
   }
-  const plan = PROD_DIR ? loadProductionPlan(PROD_DIR) : JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  const plan = PROD_DIR ? loadProductionPlan(PROD_DIR) : filterPlanByOnly(JSON.parse(fs.readFileSync(planFile, 'utf8')));
   if (!Array.isArray(plan.jobs) || !plan.jobs.length) throw new Error('plan 缺 jobs[]');
   // 契约识别：新版包（comfy-production 2.1+）逐作业自带 renderMode / expectedFrames；旧包走 legacy_pass2
   V21 = Number(plan.schemaVersion) >= 2.1 && plan.executorContract === 'ai-video-pipeline-batch-plan';
   OUT_ROOT = path.resolve(val('--out', path.join(OUTPUT, PREFIX)));
 
   if (DRY) {
-    const modeTag = V21 ? `batch-plan ${plan.schemaVersion} / renderProfile=${plan.renderProfile ?? '-'}` : `legacy_pass2=${PASS2 ? 'on' : 'off'}`;
+    const modeTag = V21 ? `batch-plan ${plan.schemaVersion} / renderProfile=${plan.renderProfile ?? plan.planType ?? '-'}` : `legacy_pass2=${PASS2 ? 'on' : 'off'}`;
     console.log(`Dry-run: 共 ${plan.jobs.length} 个作业（${modeTag}, prefix=${PREFIX}, out=${OUT_ROOT}, assets=${ASSETS}）`);
-    let vids = 0, pass2Jobs = 0, blocked = 0;
+    if (PROD_DIR && RESOLVED_PROD_DIR && path.resolve(PROD_DIR) !== RESOLVED_PROD_DIR) {
+      console.log(`  自动探测到子目录投产包：${RESOLVED_PROD_DIR}`);
+    }
+    let vids = 0, pass2Jobs = 0, blocked = 0, imgs = 0, t2is = 0;
+    const producedFiles = new Set();
     for (const job of plan.jobs) {
+      const relArchive = job.archiveFile || job.expectedArchiveFile || null;
+      if (job.t2i) {
+        t2is++;
+        const { outW, outH } = t2iDims(job.t2i);
+        const archivePath = relArchive ? path.resolve(OUT_ROOT, relArchive) : null;
+        const hit = archivePath ? (fs.existsSync(archivePath) ? relArchive : null) : findExisting(job.id, '');
+        const status = hit && !FORCE ? `SKIP(${path.basename(hit)})` : 'RUN';
+        if (relArchive) producedFiles.add(path.basename(relArchive));
+        console.log(`  ${job.id} | t2i ${outW}x${outH} | prompt=${String(job.t2i.prompt ?? '').length}c${relArchive ? ` | archive=${relArchive}` : ''} | ${status}`);
+        continue;
+      }
       if (job.kind === 'image') {
+        imgs++;
         const m = job.image ?? {};
-        const missing = (m.refs ?? []).filter(r => { try { resolveRef(r); return false; } catch { return true; } });
-        console.log(`  ${job.id} | image ${m.width ?? "?"}x${m.height ?? "?"} | refs=${(m.refs ?? []).join(",")} | prompt=${String(m.prompt ?? "").length}c | useFor=${job.useFor ?? "-"} | RUN${missing.length ? ` | MISSING:${missing.join(",")}` : ""}`);
+        const archivePath = relArchive ? path.resolve(OUT_ROOT, relArchive) : null;
+        const hit = archivePath ? (fs.existsSync(archivePath) ? relArchive : null) : findExisting(job.id, 'PLATE');
+        const status = hit && !FORCE ? `SKIP(${path.basename(hit)})` : 'RUN';
+        const missing = (m.refs ?? []).filter(r => {
+          if (producedFiles.has(r) || producedFiles.has(path.basename(r))) return false;
+          try { resolveRef(r); return false; } catch { return true; }
+        });
+        if (relArchive) producedFiles.add(path.basename(relArchive));
+        console.log(`  ${job.id} | image ${m.width ?? '?'}x${m.height ?? '?'} | refs=${(m.refs ?? []).join(',')} | prompt=${String(m.prompt ?? '').length}c | useFor=${job.useFor ?? job.assetId ?? '-'}${relArchive ? ` | archive=${relArchive}` : ''} | ${status}${missing.length ? ` | MISSING:${missing.join(',')}` : ''}`);
         continue;
       }
       const v = job.video;
@@ -363,22 +453,32 @@ async function main() {
       if (jobPass2) pass2Jobs++;
       const calcF = v.expectedFrames ?? framesFor(v.seconds);
       const kind = jobPass2 ? 'p2' : 'p1';
-      const archiveHit = job.archiveDir ? fs.readdirSync(job.archiveDir).find(f => /\.(mov|mp4)$/i.test(f)) : null;
-      const outHit = findExisting(job.id, kind);
+      const ext = jobPass2 ? '.mov' : '.mp4';
+      const useProductPath = V21 || Boolean(relArchive);
+      const productPath = relArchive
+        ? path.resolve(OUT_ROOT, relArchive)
+        : path.join(OUT_ROOT, job.id, `${job.id}_${kind}${ext}`);
+      const archiveHit = useProductPath
+        ? (fs.existsSync(productPath) ? (relArchive || path.basename(productPath)) : null)
+        : (job.archiveDir ? fs.readdirSync(job.archiveDir).find(f => /\.(mov|mp4)$/i.test(f)) : null);
+      const outHit = useProductPath ? null : findExisting(job.id, kind);
       const status = (archiveHit || outHit) && !FORCE ? `SKIP(${archiveHit || path.basename(outHit)})` : 'RUN';
       const missingRefs = v.refs.filter(r => {
         if (r === '@tail' || r === '@kf' || r === '@plate') return false;
+        if (producedFiles.has(r) || producedFiles.has(path.basename(r))) return false;
         try { resolveRef(r); return false; } catch { return true; }
       });
       const ff = job.firstFrame ?? (job.tail ? { mode: 'tail', from: job.tail } : null);
-      const tailTag = ff && ff.mode !== 'none' ? ` | firstFrame=${ff.mode}:${ff.from ?? '?'}(${ff.tailMode || job.tailMode || 'hard'}${ff.dedupeFrames ? `,dedupe ${ff.dedupeFrames}f` : ''})` : '';
+      const tailTag = ff && ff.mode !== 'none'
+        ? ` | firstFrame=${ff.mode}:${ff.from ?? '?'}(${ff.tailMode || job.tailMode || 'hard'})${ff.dedupeFrames ? ` dedupe=${ff.dedupeFrames}f` : ''}`
+        : '';
       const needsUpgrade = !jobPass2 && calcF > 192;
       const overLimit = needsUpgrade ? ' | EXCEEDS_P1_192F(need h3_pass2)' : '';
       if (needsUpgrade) blocked++;
-      console.log(`  ${job.id} | ${v.seconds}s (${calcF}f) | ${v.renderMode ?? (jobPass2 ? 'h3_pass2' : 'h3_pass1')} | ${v.aspectRatio || 'default'} | refs=${v.refs.join(',')}${tailTag} | prompt=${v.prompt.length}c | ${status}${overLimit}${missingRefs.length ? ' | MISSING:' + missingRefs.join(',') : ''}`);
+      console.log(`  ${job.id} | ${v.seconds}s (${calcF}f) | ${v.renderMode ?? (jobPass2 ? 'h3_pass2' : 'h3_pass1')} | ${v.aspectRatio || 'default'} | refs=${v.refs.join(',')}${tailTag}${relArchive ? ` | archive=${relArchive}` : ''} | prompt=${v.prompt.length}c | ${status}${overLimit}${missingRefs.length ? ' | MISSING:' + missingRefs.join(',') : ''}`);
     }
     console.log(V21
-      ? `就绪：${vids} 个视频作业 / ${pass2Jobs} 个 h3_pass2 / ${blocked} 个需要临时改档`
+      ? `就绪：${vids} 个视频作业 / ${pass2Jobs} 个 h3_pass2 / ${blocked} 个需要临时改档${t2is || imgs ? `（另含 ${t2is} 个 t2i / ${imgs} 个 image）` : ''}`
       : `就绪：${vids} 个视频作业 / ${pass2Jobs} 个 pass2（legacy）`);
     return 0;
   }
@@ -396,9 +496,15 @@ async function main() {
 
     // 资产（MOSS 文生图）
     if (job.t2i) {
-      const reused = findExisting(job.id, '');
+      const relArchive = job.archiveFile || job.expectedArchiveFile || null;
+      const archivePath = relArchive ? path.resolve(OUT_ROOT, relArchive) : null;
+      const reused = archivePath ? (fs.existsSync(archivePath) ? archivePath : null) : findExisting(job.id, '');
       if (reused && !FORCE) {
         log(`  复用 ${path.basename(reused)}`);
+        // 复用的产物不在 ComfyUI input 对应目标路径时，按需强制上传一次，避免下游误取 input 中残留的同名旧图
+        const needsUpload = !samePath(reused, path.join(INPUT, path.basename(reused)));
+        if (!needsUpload) inputList.add(path.basename(reused));
+        recordProduced(reused, relArchive, needsUpload);
         done[job.id] = { png: reused };
         report.push({ id: job.id, stage: 't2i', file: reused, skipped: true });
         continue;
@@ -406,7 +512,7 @@ async function main() {
       const g = buildT2i({ ...job, seed });
       const gp = path.join(process.cwd(), `${job.id}_t2i.json`);
       fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
-      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp], { encoding: 'utf8' });
+      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--base', BASE], { encoding: 'utf8' });
       if (chk.status !== 0) throw new Error(`资产校验失败\n${chk.stdout}${chk.stderr}`);
       const id = await submit(g);
       const r = await wait(id, 600);
@@ -417,35 +523,60 @@ async function main() {
       if (size && (size.width !== wantW || size.height !== wantH)) {
         throw new Error(`${job.id}: 尺寸 ${size.width}x${size.height} ≠ ${wantW}x${wantH}`);
       }
-      done[job.id] = { png: file.abs };
-      log(`  资产 ${path.basename(file.abs)} ${size ? size.width + 'x' + size.height : ''} ${r.secs}s`);
-      report.push({ id: job.id, stage: 't2i', file: file.abs, secs: r.secs });
+      let finalPng = file.abs;
+      if (archivePath) {
+        fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+        fs.copyFileSync(file.abs, archivePath);
+        finalPng = archivePath;
+      }
+      const needsUpload = !samePath(finalPng, path.join(INPUT, path.basename(finalPng)));
+      if (!needsUpload) inputList.add(path.basename(finalPng));
+      recordProduced(finalPng, relArchive, needsUpload);
+      done[job.id] = { png: finalPng };
+      log(`  资产 ${path.basename(finalPng)} ${size ? size.width + 'x' + size.height : ''} ${r.secs}s`);
+      report.push({ id: job.id, stage: 't2i', file: finalPng, secs: r.secs });
       continue;
     }
 
-    // 站位图作业（kind: image）：只出图，不出视频
+    // 站位图 / 资产变体作业（kind: image）：只出图，不出视频
     if (job.kind === 'image' && job.image) {
-      const reused = findExisting(job.id, 'PLATE');
+      const relArchive = job.archiveFile || job.expectedArchiveFile || null;
+      const archivePath = relArchive ? path.resolve(OUT_ROOT, relArchive) : null;
+      const uploadName = relArchive ? path.basename(relArchive) : `${job.id}_PLATE.png`;
+      const reused = archivePath ? (fs.existsSync(archivePath) ? archivePath : null) : findExisting(job.id, 'PLATE');
       if (reused && !FORCE) {
-        done[job.id] = { png: reused };
-        log(`  复用站位图 ${path.basename(reused)}`);
+        // 复用的出图产物不在 ComfyUI input 目标路径时，按需延迟上传（供下游 @plate 或文件名引用使用）
+        const needsUpload = !samePath(reused, path.join(INPUT, uploadName));
+        if (!needsUpload) inputList.add(uploadName);
+        const rec = recordProduced(reused, relArchive, needsUpload);
+        done[job.id] = { png: reused, input: uploadName, rec };
+        log(`  复用出图 ${path.basename(reused)}`);
         report.push({ id: job.id, stage: 'plate', file: reused, skipped: true });
         continue;
       }
-      for (const r of job.image.refs) await ensure(r);
-      const g = buildImage({ ...job, seed });
+      const imgRefs = [];
+      for (const r of job.image.refs) imgRefs.push(await ensure(r));
+      const g = buildImage({ ...job, seed }, imgRefs);
       const gp = path.join(process.cwd(), `${job.id}_plate.json`);
       fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
-      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(job.image.refs.length)], { encoding: 'utf8' });
-      if (chk.status !== 0) throw new Error(`站位图校验失败
-${chk.stdout}${chk.stderr}`);
+      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(imgRefs.length), '--base', BASE], { encoding: 'utf8' });
+      if (chk.status !== 0) throw new Error(`站位图/变体校验失败\n${chk.stdout}${chk.stderr}`);
       const id = await submit(g);
       const r = await wait(id, 900);
-      const file = r.files.find(f => /.png$/i.test(f.name));
-      if (!file) throw new Error(`${job.id}: 站位图无 PNG 产物`);
-      done[job.id] = { png: file.abs };
-      log(`  站位图 ${path.basename(file.abs)} ${r.secs}s（给 ${job.useFor ?? '?'} 用）`);
-      report.push({ id: job.id, stage: 'plate', file: file.abs, secs: r.secs });
+      const file = r.files.find(f => /\.png$/i.test(f.name));
+      if (!file) throw new Error(`${job.id}: 出图无 PNG 产物`);
+      let finalPng = file.abs;
+      if (archivePath) {
+        fs.mkdirSync(path.dirname(archivePath), { recursive: true });
+        fs.copyFileSync(file.abs, archivePath);
+        finalPng = archivePath;
+      }
+      const needsUpload = !samePath(finalPng, path.join(INPUT, uploadName));
+      if (!needsUpload) inputList.add(uploadName);
+      const rec = recordProduced(finalPng, relArchive, needsUpload);
+      done[job.id] = { png: finalPng, input: uploadName, rec };
+      log(`  出图 ${path.basename(finalPng)} ${r.secs}s（供 ${job.useFor ?? job.assetId ?? '?'} 使用）`);
+      report.push({ id: job.id, stage: 'plate', file: finalPng, secs: r.secs });
       continue;
     }
 
@@ -459,11 +590,12 @@ ${chk.stdout}${chk.stderr}`);
         kf = name;
         log(`  复用母图 ${path.basename(reused)}`);
       } else {
-        for (const r of job.image.refs) await ensure(r);
-        const g = buildImage({ ...job, seed });
+        const kfRefs = [];
+        for (const r of job.image.refs) kfRefs.push(await ensure(r));
+        const g = buildImage({ ...job, seed }, kfRefs);
         const gp = path.join(process.cwd(), `${job.id}_image.json`);
         fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
-        const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(job.image.refs.length)], { encoding: 'utf8' });
+        const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(kfRefs.length), '--base', BASE], { encoding: 'utf8' });
         if (chk.status !== 0) throw new Error(`母图校验失败\n${chk.stdout}${chk.stderr}`);
         const id = await submit(g);
         const r = await wait(id, 900);
@@ -479,17 +611,24 @@ ${chk.stdout}${chk.stderr}`);
       }
     }
 
-    // 查找尾帧来源成片（内存 done → 新版产物目录 → 投产包归档目录 → ComfyUI output）
+    // 查找尾帧来源成片（内存 done → 同计划 archiveFile → 新版产物目录 → 投产包归档目录 → ComfyUI output）
     const findTailSource = (tailId) => {
       const cached = done[tailId]?.video || done[tailId]?.[VIDEO_KIND] || done[tailId]?.p2 || done[tailId]?.p1;
       if (cached && fs.existsSync(cached)) return cached;
+      const priorJob = plan.jobs.find(j => j.id === tailId);
+      const priorArchive = priorJob?.archiveFile || priorJob?.expectedArchiveFile || null;
+      if (priorArchive) {
+        const p = path.resolve(OUT_ROOT, priorArchive);
+        if (fs.existsSync(p)) return p;
+      }
       const outDir = path.join(OUT_ROOT, tailId);
       if (V21 && fs.existsSync(outDir)) {
         const hit = fs.readdirSync(outDir).find(f => /\.(mov|mp4)$/i.test(f));
         if (hit) return path.join(outDir, hit);
       }
-      if (PROD_DIR) {
-        const segDir = path.join(path.resolve(PROD_DIR), tailId);
+      const baseProdDir = RESOLVED_PROD_DIR || (PROD_DIR ? path.resolve(PROD_DIR) : null);
+      if (baseProdDir) {
+        const segDir = path.join(baseProdDir, tailId);
         if (fs.existsSync(segDir)) {
           const files = fs.readdirSync(segDir).filter(f => /\.(mov|mp4)$/i.test(f));
           const hit = files.find(f => f.startsWith(`${tailId}_${VIDEO_KIND}`))
@@ -509,12 +648,16 @@ ${chk.stdout}${chk.stderr}`);
       const saveNode = jobPass2 ? '114' : '116';
       const wantFrames = job.video.expectedFrames ?? framesFor(job.video.seconds);
       const ext = jobPass2 ? '.mov' : '.mp4';
-      const productPath = path.join(OUT_ROOT, job.id, `${job.id}_${kind}${ext}`);
+      const relArchive = job.archiveFile || job.expectedArchiveFile || null;
+      const useProductPath = V21 || Boolean(relArchive);
+      const productPath = relArchive
+        ? path.resolve(OUT_ROOT, relArchive)
+        : path.join(OUT_ROOT, job.id, `${job.id}_${kind}${ext}`);
 
       const archiveExisting = job.archiveDir
         ? fs.readdirSync(job.archiveDir).find(f => /\.(mov|mp4)$/i.test(f))
         : null;
-      const existing = V21
+      const existing = useProductPath
         ? (fs.existsSync(productPath) ? productPath : null)
         : (archiveExisting ? path.join(job.archiveDir, archiveExisting) : findExisting(job.id, kind));
       if (existing && !FORCE) {
@@ -545,9 +688,16 @@ ${chk.stdout}${chk.stderr}`);
           if (!kf) throw new Error(`${job.id}: 用了 @kf 但没有生成母图`);
           refs.push(path.basename(kf));
         } else if (ref === '@plate') {
-          const platePng = done[`${job.id}_plate`]?.png;
-          if (!platePng) throw new Error(`${job.id}: 用了 @plate 但站位图作业没有产出`);
-          refs.push(path.basename(platePng));
+          // 站位图作业产物按需上传到 input（覆盖可能残留的同名旧图），直接使用该文件名
+          const plate = done[`${job.id}_plate`];
+          if (!plate?.png) throw new Error(`${job.id}: 使用了 @plate 但站位图作业没有产出`);
+          const plateName = plate.input || path.basename(plate.png);
+          const mustUpload = Boolean(plate.rec?.fresh);
+          if (mustUpload || !(inputList.has(plateName) && fs.existsSync(path.join(INPUT, plateName)))) {
+            await upload(plate.png, plateName);
+            if (plate.rec) plate.rec.fresh = false;
+          }
+          refs.push(plateName);
         } else if (ref === '@tail') {
           if (!tail) throw new Error(`${job.id}: 用了 ${ref} 但 firstFrame 没给 from`);
           refs.push(tail);
@@ -562,6 +712,7 @@ ${chk.stdout}${chk.stderr}`);
         path.join(HERE, 'check_graph.mjs'), gp,
         '--pictures', String(refs.length),
         '--frames', String(wantFrames),
+        '--base', BASE,
       ], { encoding: 'utf8' });
       if (chk.status !== 0) throw new Error(`视频校验失败\n${chk.stdout}${chk.stderr}`);
       const id = await submit(g);
@@ -575,8 +726,8 @@ ${chk.stdout}${chk.stderr}`);
         throw new Error(`${job.id}: 时长 ${meta.duration}s ≠ ${(wantFrames / 24).toFixed(3)}s`);
       }
       let finalPath = out.abs;
-      if (V21) {
-        // 新版产物命名：<out>/<作业id>/<作业id>_p1.mp4，总装按 assemble-plan 的 file 字段逐字读取
+      if (useProductPath) {
+        // 归档单一事实源：优先按 job.archiveFile（正常/分片/返修统一落盘），缺省才退回 <out>/<作业id>/<作业id>_p1.mp4
         fs.mkdirSync(path.dirname(productPath), { recursive: true });
         fs.copyFileSync(out.abs, productPath);
         finalPath = productPath;
@@ -608,6 +759,7 @@ ${chk.stdout}${chk.stderr}`);
 }
 
 main().then(code => { process.exitCode = code; }).catch(e => {
-  log(`中止: ${e.message}`);
+  if (DRY) console.error(`中止: ${e.message}`);
+  else log(`中止: ${e.message}`);
   process.exitCode = 1;
 });

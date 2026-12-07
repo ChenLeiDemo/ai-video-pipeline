@@ -23,7 +23,7 @@
 ## 安装
 
 ```bash
-# 1. 装 ComfyUI 节点包与模型（见 INSTALL.md）
+# 1. 安装 ComfyUI 节点包与模型（见 INSTALL.md）
 # 2. 体检
 node scripts/doctor.mjs
 # 3. 自检：应失败并提示占位符未填
@@ -73,9 +73,10 @@ node scripts/assemble.mjs production-E01/assemble-plan.json --dir <产物根>
 ```
 
 - 作业级：`renderMode`（`h3_pass1` / `h3_pass2`）逐作业照标执行，`requiresPass2` 生产侧已判好，不要再按秒数自己改档。
-- 帧数：用 `video.expectedFrames` 逐字落图（`66.expression` 直接写数字），不再按秒数重算 17k+5。
+- 帧数：按 `video.expectedFrames` 精确落图（反推 `expectedFrames / 24` 并保持 `66.expression` 的 `17k+5` 公式不变）；`check_graph.mjs` 同时支持字面量帧数的 `17k+5` 合法性校验且无告警噪音。
 - 参考图：`refs` 里的 `@plate` 取同名 `*_plate` 站位图作业产出，`@tail` 取 `firstFrame.from` 的尾帧，`dedupeFrames` 生成阶段不裁（总装按 `trimTail` 单边扣）。
-- 产物：`<out>/<作业id>/<作业id>_p1.mp4`（`--out` 可改，默认 `ComfyUI/output/<prefix>`），总装按 `assemble-plan.json` 的 `file` 字段逐字读，`--dir` 指产物根。
+- 产物单一事实源：所有 V2.1 作业（正常分片、局部返修、上游 `comfy-production assets --batch-plan` 资产计划）均写出 `archiveFile`，`batch.mjs` 一律按 `path.resolve(OUT_ROOT, job.archiveFile)` 落盘与断点复用（缺省退回 `<out>/<作业id>/<作业id>_p1.mp4`），总装按 `assemble-plan.json` 的 `file` 字段逐字读取，`--dir` 指向产物根。
+- 目录探测：`--production-dir` 传入外层目录（如 `07-投产包/`）时自动探测唯一的子目录 `batch-plan.json`；若仅存在未解压的 `.zip` 或未导出的 `production.json`，给出清晰排错提示。
 - 无 `schemaVersion` 的旧包继续走 `legacy_pass2`（段级 + `--pass2` 二采），两条路互不影响。
 不给 `--assets` 时脚本会自己找：当前目录（或 `--production-dir` 的上一级）下的 `05-资产/母稿` → `05-资产` → 当前目录。
 
@@ -111,7 +112,7 @@ node scripts/assemble.mjs production-E01/assemble-plan.json --dir <产物根>
 | `SKILL.md` | 执行规范：体检、每镜执行链、字段表、质检门禁、总装、排错 |
 | `INSTALL.md` | 新机器安装与验收 |
 | `templates/moss_t2i.json` | 17 节点，Moody Moss V5 Spectrum 文生图（1080p 两采，定妆照/场景/道具） |
-| `templates/qwen_edit.json` | 24 节点，Qwen 多参考图编辑（母图） |
+| `templates/qwen_edit.json` | 32 节点，Qwen 多参考图编辑（支持 1–8 槽） |
 | `templates/h3_pass1.json` | 27 节点，**默认** H3 0.7MP 一采 + RTX VSR 2× 直出（≤8s，1280×2304 MP4） |
 | `templates/h3_pass2.json` | 34 节点，**备选**一采 + 二采分块直出（>8s 长镜头用） |
 | `scripts/doctor.mjs` | 环境体检 |

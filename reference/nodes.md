@@ -17,15 +17,15 @@
 
 ## Qwen 工作流（`YZ金鱼-Qwen_image_2.1-超强多合一.json`）
 
-模板 `qwen_edit.json` 保留的节点：
+模板 `qwen_edit.json`（32 节点）保留的节点：
 
 | 节点 | 类型 | 作用 |
 |---|---|---|
 | 1 / 2 / 3 | UNETLoader / CLIPLoader / VAELoader | qwen-image-2.1-turbo-int8 + qwen3vl_8b + vae |
 | 339 | QwenImage21Cache | 模型缓存 |
 | 354 / 355 / 356 | LoraLoaderModelOnly | 一致性 0.5 / bfs_head 1.0 / bfs_body_swap 1.0（串联，mode 0） |
-| 54 / 127 / 129 / 141 | LoadImage | 参考图 1~4（137/138 是第 5、6 槽，按需补） |
-| 318~321 | 图像缩放范围孤海 | 长边限制 2048 / 32 对齐 |
+| 54 / 127 / 129 / 141 / 142 / 143 / 144 / 145 | LoadImage | 参考图 1~8（按需保留前 N 槽，多余整条删除） |
+| 318~325 | 图像缩放范围孤海 | 长边限制 2048 / 32 对齐（与 1~8 槽一一对应） |
 | 83 | PrimitiveStringMultiline | 提示词输入 |
 | 125 | TextEncodeQwenImage21GH | `image_01..10` 插槽、prompt、latent 尺寸 |
 | 62 | CFGGuider | cfg 1.3 |

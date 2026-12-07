@@ -18,7 +18,7 @@ async function main() {
     return 1;
   }
 
-  const base = val('--base', 'http://127.0.0.1:8188').replace(/\/$/, '');
+  const base = val('--base', process.env.COMFY_BASE || 'http://127.0.0.1:8188').replace(/\/$/, '');
   const errors = [];
   const warnings = [];
   const err = m => errors.push(m);
@@ -94,7 +94,7 @@ async function main() {
     const wired = Object.keys(g['125'].inputs || {}).filter(k => /^image_\d\d$/.test(k)).length;
     const tagged = maxTag(/<image(\d+)>/g);
     if (wired === 0) warn('125 没有接任何参考图，会退化成文生图');
-        // 站位图/母图提示词可以只靠接线顺序喂图（comfy-production 的 blockingPlate 就不写 <imageN>），无标注时降级为提示
+    // 上游 blockingPlate 已由编译器将 <Picture N> 机械转写为 <imageN>；旧包或单图编辑无标注时仅作提示
     if (wired !== tagged && !raw.includes('REPLACE_WITH')) {
       if (tagged === 0) warn(`提示词没有 <imageN> 标注，按接线顺序喂 ${wired} 张参考图`);
       else err(`生图参考图数量不一致：已接 ${wired} 张，提示词里最大 <image${tagged}>`);
@@ -121,11 +121,22 @@ async function main() {
       : [null, null];
   if (secId && exprId) {
     const sec = Number(g[secId].inputs?.value);
+    const exprStr = String(g[exprId].inputs?.expression ?? '').trim();
+    const isLiteralFrames = /^\d+$/.test(exprStr);
     const n = Math.max(5, Math.round(sec * 24));
-    const frames = n + ((22 - (n % 17)) % 17);
-    if (g[exprId].inputs?.expression !== formula) warn(`${exprId} 的公式被改过，帧数不再受 17k+5 保护`);
+    const formulaFrames = n + ((22 - (n % 17)) % 17);
+    const frames = isLiteralFrames ? Number(exprStr) : formulaFrames;
+    if (isLiteralFrames) {
+      if (frames < 5 || (frames - 5) % 17 !== 0) {
+        err(`${exprId}.expression=${frames} 不是合法的 17k+5 帧数（合法值为 5, 22, 39, …, 192, …）`);
+      }
+    } else if (exprStr !== formula) {
+      warn(`${exprId} 的公式被改过，帧数不再受 17k+5 保护`);
+    }
     const expect = val('--frames', null);
-    if (expect && Number(expect) !== frames) err(`预期 ${expect} 帧，按 ${secId}.value=${sec} 实得 ${frames} 帧`);
+    if (expect && Number(expect) !== frames) {
+      err(`预期 ${expect} 帧，按 ${isLiteralFrames ? `${exprId}.expression=${exprStr}` : `${secId}.value=${sec}`} 实得 ${frames} 帧`);
+    }
     const isSplitCls = c => c === 'MMH3TemporalSplitParams' || c === 'MMH3TemporalSplitParamsV10';
     const splitId = isSplitCls(g['34']?.class_type) ? '34' : isSplitCls(g['98']?.class_type) ? '98' : null;
     const splitNode = splitId ? g[splitId] : null;
