@@ -7,10 +7,10 @@
 ## 能力
 
 - **纯 API**：只提交 API 格式图；画布 JSON 提交会 500。
-- **四个模板**：`templates/` 里四张可直接提交的图，每步只改 4–6 个字段。
+- **五个模板**：`templates/` 里主用与 A/B 对照 API 图，每步只改 4–6 个字段。
 - **两道门禁**：`check_graph` 提交前拦占位符/缺图/参考图数不符/帧数不符/缺分块；`verify_output` 事后验帧数、时长、分辨率、音轨。
-- **可批量**：`batch.mjs` 用外部 plan 跑整批，支持 `t2i` / `image` / `video` / `tail`，断点续跑、逐镜校验。
-- **可总装**：`assemble.mjs` 按 plan 拼片，统一画幅、尾帧去重、淡入淡出、底噪、响度归一、输出 CMX3600 EDL。
+- **可批量**：`batch.mjs` 用外部 plan 跑整批，支持 `--plates-only` 先图后片停机验收、`--crop-face` 46% 头像裁切、`--qwen-template bfs` 旧版回退、`t2i` / `image` / `video` / `tail`，断点续跑、逐镜校验。
+- **可总装**：`assemble.mjs` 按 plan 拼片，统一画幅、`trimHead`/`trimTail`、淡入淡出、底噪、响度归一、封装 `mov_text` / `--burn-srt` 字幕、输出 CMX3600 EDL。
 - **可体检**：`doctor.mjs` 一条命令查 Node / ffmpeg / 节点类 / 模型。
 - **实测**：RTX 5060 Laptop 8GB / ComfyUI 0.46.x；Moody Moss 1080p（`1920×1088` 两采）= 65s（热）/ 70s（冷），Qwen 四图 1376×768 = 188s，H3 0.7MP 一采 192 帧（8s）= 586s，H3 二采 243 帧 = 682s，无 OOM。
 
@@ -68,13 +68,14 @@ node scripts/batch.mjs plan.json --assets ./assets --prefix EP01
 ```bash
 node scripts/batch.mjs production-E01/batch-plan.json --assets <母稿目录> --prefix E01
 # 等价写法：--production-dir 指向包目录时自动优先读包内 batch-plan.json（段卡解析只作 1.x 旧包回退）
+node scripts/batch.mjs --production-dir production-E01 --assets <母稿目录> --prefix E01 --plates-only
 node scripts/batch.mjs --production-dir production-E01 --assets <母稿目录> --prefix E01
 node scripts/assemble.mjs production-E01/assemble-plan.json --dir <产物根>
 ```
 
 - 作业级：`renderMode`（`h3_pass1` / `h3_pass2`）逐作业照标执行，`requiresPass2` 生产侧已判好，不要再按秒数自己改档。
 - 帧数：按 `video.expectedFrames` 精确落图（反推 `expectedFrames / 24` 并保持 `66.expression` 的 `17k+5` 公式不变）；`check_graph.mjs` 同时支持字面量帧数的 `17k+5` 合法性校验且无告警噪音。
-- 参考图：`refs` 里的 `@plate` 取同名 `*_plate` 站位图作业产出，`@tail` 取 `firstFrame.from` 的尾帧，`dedupeFrames` 生成阶段不裁（总装按 `trimTail` 单边扣）。
+- 参考图：`refs` 里的 `@plate` 取同名 `*_plate` 站位定格帧作业产出，`@tail` 取 `firstFrame.from` 的尾帧，`dedupeFrames` 生成阶段不裁（总装按 `trimHead` / `trimTail` 同步裁剪音画，并自动封装 `plan.srt` 软字幕或 `--burn-srt` 硬字幕）。
 - 产物单一事实源：所有 V2.1 作业（正常分片、局部返修、上游 `comfy-production assets --batch-plan` 资产计划）均写出 `archiveFile`，`batch.mjs` 一律按 `path.resolve(OUT_ROOT, job.archiveFile)` 落盘与断点复用（缺省退回 `<out>/<作业id>/<作业id>_p1.mp4`），总装按 `assemble-plan.json` 的 `file` 字段逐字读取，`--dir` 指向产物根。
 - 目录探测：`--production-dir` 传入外层目录（如 `07-投产包/`）时自动探测唯一的子目录 `batch-plan.json`；若仅存在未解压的 `.zip` 或未导出的 `production.json`，给出清晰排错提示。
 - 无 `schemaVersion` 的旧包继续走 `legacy_pass2`（段级 + `--pass2` 二采），两条路互不影响。
@@ -112,7 +113,8 @@ node scripts/assemble.mjs production-E01/assemble-plan.json --dir <产物根>
 | `SKILL.md` | 执行规范：体检、每镜执行链、字段表、质检门禁、总装、排错 |
 | `INSTALL.md` | 新机器安装与验收 |
 | `templates/moss_t2i.json` | 17 节点，Moody Moss V5 Spectrum 文生图（1080p 两采，定妆照/场景/道具） |
-| `templates/qwen_edit.json` | 32 节点，Qwen 多参考图编辑（支持 1–8 槽） |
+| `templates/qwen_edit.json` | 30 节点，Qwen 多参考图编辑（默认主用：去 `355/356`、`cfg=1.6` + 反灰雾抑制，支持 1–8 槽） |
+| `templates/qwen_edit_bfs.json` | 32 节点，保留 `355/356` `bfs_head`/`bfs_body_swap` 的旧版备份模板 |
 | `templates/h3_pass1.json` | 27 节点，**默认** H3 0.7MP 一采 + RTX VSR 2× 直出（≤8s，1280×2304 MP4） |
 | `templates/h3_pass2.json` | 34 节点，**备选**一采 + 二采分块直出（>8s 长镜头用） |
 | `scripts/doctor.mjs` | 环境体检 |

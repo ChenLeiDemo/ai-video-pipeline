@@ -13,7 +13,8 @@ export function probe(ffmpeg, file) {
     width: vid ? Number(vid[1]) : null,
     height: vid ? Number(vid[2]) : null,
     fps: vid ? Number(vid[3]) : null,
-    hasAudio: /Stream #0:1.*Audio/.test(text),
+    hasAudio: /Stream #0:\d+.*Audio/.test(text),
+    hasSubtitle: /Stream #0:\d+.*Subtitle/.test(text),
     raw: r.status,
   };
 }

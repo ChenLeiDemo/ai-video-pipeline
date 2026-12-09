@@ -61,9 +61,9 @@ node scripts/comfy_run.mjs ch01.json --timeout 300
 - **身份一致性**：同一角色的新造型优先「已有母稿 + Qwen 多图编辑」（§4），不要重新 T2I，否则脸会变。
 - 生成的 PNG 在 `output/MOSS/`，**必须逐张用看图工具按 §8 做严格质检（人物造型、身体构造、场景/道具布局合理性、三视图一致性），确认全部合格后再放进 ComfyUI input**；有硬伤必须换 seed 重抽或先修再入库，严禁带病资产污染后续关键帧。
 
-## 4. 可选锚图与换装（Qwen 多图编辑，仅 `anchorFrame` / 换装时用）
+## 4. 可选锚图、换装与站位定格帧（Qwen 多图编辑，含去灰与旧版对比）
 
-复制 `templates/qwen_edit.json` 到工作目录，只改这几处：
+复制 `templates/qwen_edit.json`（已默认移除 `355/356` `bfs` LoRA 并内置 `cfg=1.6` + 反灰雾负向提示词；含 `bfs` 旧版备份为 `templates/qwen_edit_bfs.json`）到工作目录，只改这几处：
 
 | 字段 | 填什么 |
 |---|---|
@@ -73,6 +73,8 @@ node scripts/comfy_run.mjs ch01.json --timeout 300
 | `67.noise_seed` | 换卡就换整数 |
 | `64.filename_prefix` | `EP01/KF-05A` 之类 |
 | `125.latent_width/height` | 默认 1376×768；单图局部修复可用 1024×576 |
+
+- `batch.mjs` 默认使用优化版 `qwen_edit.json`（无 `355/356`、`cfg=1.6` + `negative_prompt` 去灰）；仅需对比旧版时可传 `--qwen-template bfs`，叠加 `--crop-face` 从 16:9 角色三区设定板左栏（46%）自动裁出清晰正面半身像送入 Qwen。
 
 ```bash
 node scripts/check_graph.mjs kf.json --images 4
@@ -122,11 +124,18 @@ node scripts/comfy_run.mjs shot.json --timeout 900
 1. **把提示词与设定板拆成可核对项**，逐张必查四大重点质检点：
    - **人物造型与配饰连接**：脸型五官、发型、服装款式/颜色/叠穿、随身配饰（位置/左右/连接方式）须与设定板及提示词一致；重点严查配饰穿插进皮肤或耳孔、三视图左右矛盾（带硬伤的资产母稿必须先修再进关键帧）。
    - **身体构造与逐指清点**：手部特写与持物镜头**必须逐根清点指头与指节**，严查残缺指、融合粘连指、多指、悬空手、反关节、远景五官崩坏；持物左右手须与提示词及前后镜动作连戏。
-   - **建筑几何与空间合理性**：门框/门板、窗框、桌椅、墙角等硬质结构**不得出现歪斜扭曲变形**；透视比例、左右站位锁、光线方向、时段天气（如雪前无雪）须合理；**密集/背景小字（如挂历格子、合同正文等 AI 通病伪字）可接受，不因此打回**，仅核心特写剧情大字（如手机屏温度/招牌主字）需准确可读。
+   - **建筑几何、文字控字与空间合理性**：门框/门板、窗框、桌椅、墙角等硬质结构**不得出现歪斜扭曲变形**；透视比例、左右站位锁、光线方向、时段天气（如雪前无雪）须合理；**画面内匾额、告示、单据文字只允许 ≤4 个常用简体汉字且必须清晰无乱码，其余非核心长篇文字须置于景深虚化或倾斜遮挡中**（不再放过明显入画且糊成错字的招牌/标语）。
    - **提示词逐条兑现**：场景/机位/景别/主体数/动作状态每一条都能在图里找到对应，缺项即不合格，与画质好坏无关。
 2. **逐项判定**，只写"符合"或"偏离（差在哪）"，不写形容词。
 3. **资产图门禁（§3）**：若设定板本身存在造型或构造硬伤（如三视图左右翻转、配饰插进身体、场景误出积雪/错位），**必须重抽或先局部修复后再放行**；不能把带缺陷的资产母稿直接喂给 Qwen 出关键帧。
-4. **关键帧门禁（§4）**：每张关键帧都要对照设定板与本镜提示词看图过审；不合格立即换 `67.noise_seed` 重抽（最多 4 次），超限停机输出归因（提示词歧义改词、资产图缺陷修资产、参考图不足补图），**未过审前禁止启动 H3 视频生成**。
+4. **站位定格帧 6 项停机核验（先加 `--plates-only` 跑完定格帧并查看 `plates-review.md`，未全过前禁止启动 H3 视频）**：
+   1. 目标切在场人数准确（不缺人，也不混入后续切才出场的人物）；
+   2. 左右站位、距离及朝向/视线轴线与分镜/账本一致；
+   3. 冻结时刻为目标切 `t=0.0s` 起手静态瞬间（无运动残影、非高潮后态）；
+   4. 坐/站/半起身姿态与手持/桌面道具准确无穿插；
+   5. 景别及机位空景几何与本镜一致，无多余文字乱码（汉字 ≤4 字或虚化）；
+   6. 五官清晰还原角色设定板左栏正面半身像，未误抓右栏无五官简化轮廓。
+   - 不合格立即改提示词/换 `67.noise_seed`（必要时可启用 `--crop-face` 强化面部细节），最多 4 次，仍不合格停机退回上游修资产或分镜。
 5. 结果按 `段号/资产 | 核对项 | 符合/偏离 | 差异` 记到 ledger 旁边。
 
 - **视频（一采直出 / 备选二采）**：抽 1fps 网格 + 切点前后 0.2s。先核动作/走位/台词口型是否按提示词发生，再看手部完整度、面部崩解、画外人声错嘴。不通过只换 `15.seed`，最多 3 次。
@@ -150,12 +159,14 @@ FF="D:\ComfyUI_windows_portable\python_embeded\Lib\site-packages\imageio_ffmpeg\
 {
   "clips": [
     {"id": "SEG-01", "file": "…/SEG-01_p1_00001_.mp4"},
-    {"id": "SEG-07", "file": "…", "trimTail": 7},
+    {"id": "SEG-07", "file": "…", "trimHead": 0, "trimTail": 7},
     {"id": "POST-01", "file": "…", "tailBlurFrames": 3},
     {"id": "SEG-11", "file": "…", "noFadeOut": true},
     {"id": "POST-02", "file": "…", "noFadeIn": true, "noGrade": true}
   ],
   "lead": 2.0,
+  "srt": "E01.srt",
+  "burnSubtitles": false,
   "output": {"file": "<项目>/output/EP01.mp4", "width": 1920, "height": 1080,
              "mode": "fit", "fps": 24, "crf": 16},
   "grade": {"grain": 5, "vignette": true},
@@ -165,12 +176,13 @@ FF="D:\ComfyUI_windows_portable\python_embeded\Lib\site-packages\imageio_ffmpeg\
 ```
 
 ```bash
-node scripts/assemble.mjs plan.json --dry   # 先看时间轴与帧数
-node scripts/assemble.mjs plan.json         # 实际总装（--reuse 复用已标准化片段）
+node scripts/assemble.mjs plan.json --dry             # 先看时间轴、trimHead/trimTail、帧数与字幕条数
+node scripts/assemble.mjs plan.json                   # 默认将 plan.srt 无损封装为 mov_text 默认中文字幕轨
+node scripts/assemble.mjs plan.json --burn-srt        # 需要硬字幕发布版时烧录进画面
 ```
 
 - `mode`：`fit`（默认，保比例补边）、`crop`（填满裁边）、`native`（不放大，保持源尺寸）。
-- 尾帧接力链：前段 `trimTail` 填抽尾帧时回退的帧数（`-sseof -0.3` ≈ 7 帧）。
+- 尾帧接力链：前段 `trimTail` 扣尾部重复，或后段 `trimHead` 扣开头重复（两者均同步裁剪音画、绝不引发漂移）。
 - `noGrade` / `noFadeIn` / `noFadeOut` 用于 POST 黑卡与刀切归零。
 - EDL 是 CMX 3600，可直接导入剪映/达芬奇。
 - 成片总帧数可能比理论少 1–2 帧（拼接口取整），以成片为准；EDL 若差 2 帧，按画面切点对齐。
@@ -189,7 +201,7 @@ node scripts/assemble.mjs plan.json         # 实际总装（--reuse 复用已�
 
 - 不要提交 UI 画布 JSON，不要试图"点开关"。
 - 不要随意拆掉模板中已启用的三 LoRA 链（`65/78/79`）；一采模板不要加回 `Node 8`（`BlockSparseAttention`，会引入运动网格纹理），也不要启用已旁路的 `204` RelayVSR。
-- Qwen：不要碰 `34/35`（提示词优化器，与主链无关）、不要改 `354/355/356` 三个 LoRA。
+- Qwen：不要碰 `34/35`（提示词优化器，与主链无关）；默认使用已验证的 `qwen_edit.json`（去 `355/356`、`62` 连 `354`、`cfg=1.6` + 去灰负向词），需要回退 `bfs` LoRA 时再传 `--qwen-template bfs`。
 - 不要给 `15`（或 Qwen `67`）填 -1：API 只认字面值，随机由 agent 自己生成。
 
 ## 12. 给其它 agent 的接入说明
@@ -205,16 +217,18 @@ node scripts/assemble.mjs plan.json         # 实际总装（--reuse 复用已�
 
 ## 13. 批量与校验（直接执行 `comfy-production` 投产包）
 
-`scripts/batch.mjs` 支持直接消费上游 `comfy-production` 导出的投产包目录（`production-E01/`）：目录里有 `batch-plan.json`（2.1）时按作业级契约执行（分片作业、站位图作业、逐作业 `renderMode` / `expectedFrames`，详见 README「新版投产包」节）；没有时回退解析 `E01-xx/index.md` 段卡（1.x 旧包）。内置：断点续跑（跳过已产出作业）、产物校验（时长/帧数/音轨）、新版产物按 `<out>/<作业id>/<作业id>_p1.mp4` 落盘供总装逐字读取。
+`scripts/batch.mjs` 支持直接消费上游 `comfy-production` 导出的投产包目录（`production-E01/`）：目录里有 `batch-plan.json`（2.1）时按作业级契约执行（分片作业、站位定格帧作业、逐作业 `renderMode` / `expectedFrames`，详见 README「新版投产包」节）；没有时回退解析 `E01-xx/index.md` 段卡（1.x 旧包）。内置：分阶段先图后片停机验收（`--plates-only`）、断点续跑（跳过已产出作业）、产物校验（时长/帧数/音轨）、新版产物按 `<out>/<作业id>/<作业id>_p1.mp4` 落盘供总装逐字读取。
 
 ```bash
-# 先 dry-run 核对全部作业、参考图与跳过状态（新版包应报作业级清单，不是段级）
+# 0) dry-run 核对全部作业、参考图与跳过状态
 node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --dry
 
-# 跑指定几段（新版包按段号筛出该段的站位图＋全部分片；自动跳过已产出的作业）
-node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --only E01-03,E01-04
+# 1) 强烈推荐：先只跑资产与全部站位定格帧并停机，输出 plates-review.md 核验合格后再续跑视频
+node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --prefix EP01 --plates-only
+# （可选叠加左半幅裁脸与旧版对照：--crop-face / --qwen-template bfs）
 
-# 跑整集（新版包照作业 renderMode 执行，不要加 --pass2；--pass2 只对旧包 >8s 长镜头有效）
+# 2) 全部定格帧过审后去掉 --plates-only 跑视频（自动复用跳过已出图）
+node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --only E01-03,E01-04
 node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项目>/assets" --prefix EP01
 ```
 
@@ -247,7 +261,8 @@ node scripts/verify_output.mjs out.mp4 --frames 192 --audio --width 1280 --heigh
 ## 文件地图
 
 - `templates/moss_t2i.json` — 17 节点，Moody Moss V5 Spectrum 文生图（1080p 双阶段精修，资产定妆照/场景）
-- `templates/qwen_edit.json` — 32 节点，支持 1–8 参考图编辑
+- `templates/qwen_edit.json` — 30 节点，支持 1–8 参考图编辑（默认主用，去 `355/356`、`cfg=1.6` + 反灰雾负向提示词）
+- `templates/qwen_edit_bfs.json` — 32 节点，保留 `355/356` `bfs_head`/`bfs_body_swap` 的旧版备份模板（通过 `--qwen-template bfs` 调用）
 - `templates/h3_pass1.json` — 27 节点，**默认** 0.7MP 一采 + `RTXVideoSuperResolution` 2× 直出（`1280×2304` / `2304×1280`，`mp4/h264`，≤8s）
 - `templates/h3_pass2.json` — 34 节点，**备选**一采 + 二采分块直出（>8s 长镜头用，另有 4 份 `h3_pass2_*.json` 底模对比模板）
 - `scripts/check_graph.mjs` — 提交前校验（占位符/类/必填/连线/参考图数/帧数/分块/前缀）

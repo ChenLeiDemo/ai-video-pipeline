@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 总装：plan 驱动的多片段拼接 → 统一画幅/帧率 → 底噪/淡入淡出 → 响度归一 → EDL
-// 用法: node assemble.mjs plan.json [--dry] [--reuse]
+// 总装：plan 驱动的多片段拼接 → trimHead/trimTail → 统一画幅/帧率 → 底噪/淡入淡出 → 响度归一 → SRT 字幕封装 → EDL
+// 用法: node assemble.mjs plan.json [--dir ROOT] [--srt FILE] [--burn-srt] [--dry] [--reuse]
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -10,11 +10,22 @@ const FF = process.env.COMFY_FFMPEG
   || 'D:/ComfyUI_windows_portable/python_embeded/Lib/site-packages/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe';
 
 const args = process.argv.slice(2);
-const planFile = args.find(a => !a.startsWith('--'));
+const VALUE_FLAGS = new Set(['--dir', '--srt']);
+let planFile = null;
+for (let i = 0; i < args.length; i++) {
+  if (VALUE_FLAGS.has(args[i])) { i++; continue; }
+  if (!args[i].startsWith('--') && !planFile) { planFile = args[i]; break; }
+}
+const val = (flag) => {
+  const i = args.indexOf(flag);
+  return i >= 0 && args[i + 1] ? args[i + 1] : null;
+};
 const DRY = args.includes('--dry');
 const REUSE = args.includes('--reuse');
+const BURN_SRT = args.includes('--burn-srt');
+const SRT_FLAG = val('--srt');
 if (!planFile) {
-  console.error('用法: node assemble.mjs assemble-plan.json [--dir ROOT] [--dry] [--reuse]');
+  console.error('用法: node assemble.mjs assemble-plan.json [--dir ROOT] [--srt FILE] [--burn-srt] [--dry] [--reuse]');
   process.exit(1);
 }
 
@@ -47,6 +58,59 @@ const run = (a, label) => {
 const tc = f => [Math.floor(f / (fps * 3600)), Math.floor(f / (fps * 60)) % 60, Math.floor(f / fps) % 60, f % fps]
   .map(n => String(n).padStart(2, '0')).join(':');
 
+const parseSrtMs = ts => {
+  const m = String(ts ?? '').trim().match(/^(\d{2}):(\d{2}):(\d{2}),(\d{3})$/);
+  return m ? Number(m[1]) * 3600000 + Number(m[2]) * 60000 + Number(m[3]) * 1000 + Number(m[4]) : null;
+};
+
+function validateSrtFile(filePath) {
+  const raw = fs.readFileSync(filePath, 'utf8').trim();
+  if (!raw) return { count: 0 };
+  const blocks = raw.split(/\r?\n\s*\r?\n/).filter(b => b.trim());
+  let prevStartMs = -1;
+  for (let i = 0; i < blocks.length; i++) {
+    const lines = blocks[i].split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (lines.length < 3) {
+      console.error(`[FAIL] SRT 第 ${i + 1} 条格式不完整`);
+      process.exit(1);
+    }
+    const m = lines[1].match(/^(\d{2}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2},\d{3})$/);
+    if (!m) {
+      console.error(`[FAIL] SRT 第 ${i + 1} 条时间戳非法: ${lines[1]}`);
+      process.exit(1);
+    }
+    const st = parseSrtMs(m[1]);
+    const ed = parseSrtMs(m[2]);
+    if (st == null || ed == null || ed <= st) {
+      console.error(`[FAIL] SRT 第 ${i + 1} 条时间倒置: ${lines[1]}`);
+      process.exit(1);
+    }
+    if (st < prevStartMs) {
+      console.error(`[FAIL] SRT 第 ${i + 1} 条起点倒退: ${lines[1]}`);
+      process.exit(1);
+    }
+    prevStartMs = st;
+  }
+  return { count: blocks.length };
+}
+
+const rawSrtPath = SRT_FLAG ? path.resolve(SRT_FLAG) : (plan.srt ? path.resolve(ROOT, plan.srt) : null);
+const burnSrt = BURN_SRT || Boolean(plan.burnSubtitles || plan.output?.burnSubtitles);
+let activeSrtPath = null;
+let srtCueCount = 0;
+if (rawSrtPath) {
+  if (fs.existsSync(rawSrtPath)) {
+    const srtRes = validateSrtFile(rawSrtPath);
+    if (srtRes.count > 0) {
+      activeSrtPath = rawSrtPath;
+      srtCueCount = srtRes.count;
+    }
+  } else if (SRT_FLAG) {
+    console.error(`[FAIL] 找不到指定字幕文件: ${rawSrtPath}`);
+    process.exit(1);
+  }
+}
+
 // 目标画幅
 let W = wantW, H = wantH;
 if (mode === 'native') {
@@ -74,13 +138,23 @@ for (let idx = 0; idx < plan.clips.length; idx++) {
   if (!fs.existsSync(c.file)) { console.error('缺片段', c.file); process.exit(1); }
   const src = probe(FF, c.file);
   const framesIn = Math.round(src.duration * fps);
-  const frames = framesIn - (c.trimTail ?? 0);
-  // J-Cut：仅对第 2 段起生效；裁掉本段视频头部 jFrames 帧，音频保持完整并提前 jSec 秒叠入前一段尾画（零口型漂移、零总时长漂移）
+  const trimHead = Math.max(0, Math.round(Number(c.trimHead ?? 0) || 0));
+  const trimTail = Math.max(0, Math.round(Number(c.trimTail ?? 0) || 0));
+  const frames = framesIn - trimHead - trimTail;
+  if (frames < 1) {
+    console.error(`[FAIL] ${c.id}: framesIn(${framesIn}) - trimHead(${trimHead}) - trimTail(${trimTail}) <= 0`);
+    process.exit(1);
+  }
+  const endFrame = framesIn - trimTail;
+  // J-Cut：仅对第 2 段起生效；裁掉本段视频头部 trimHead + jFrames 帧，音频裁掉 [trimHead..endFrame] 并提前 jSec 秒叠入前一段尾画（零口型漂移、零总时长漂移）
   const prevVFrames = idx > 0 ? timeline[idx - 1].frames : 0;
   const rawJFrames = idx > 0 && Number(c.jCut) > 0 ? Math.round(Number(c.jCut) * fps) : 0;
   const jFrames = Math.max(0, Math.min(rawJFrames, Math.max(0, prevVFrames - 1), Math.max(0, frames - 1)));
   const jSec = jFrames / fps;
+  const vStartFrame = trimHead + jFrames;
   const vFrames = frames - jFrames;
+  const aStartSec = trimHead / fps;
+  const aEndSec = endFrame / fps;
   const aDur = frames / fps;
   const dst = path.join(build, `${c.id}.mp4`);
   const fadeIn = c.noFadeIn ? '' : `,afade=t=in:st=0:d=${fadeSec}`;
@@ -96,12 +170,13 @@ for (let idx = 0; idx < plan.clips.length; idx++) {
 
   if (!(REUSE && fs.existsSync(dst))) {
     if (DRY) {
+      const trimTag = `${trimHead > 0 ? ` trimH=${trimHead}f` : ''}${trimTail > 0 ? ` trimT=${trimTail}f` : ''}`;
       const jTag = jFrames > 0 ? ` (J-Cut -${jSec.toFixed(2)}s / ${jFrames}f)` : '';
-      console.log(`  [dry] ${c.id} ${framesIn}f → ${vFrames}f${jTag}`);
+      console.log(`  [dry] ${c.id} ${framesIn}f → ${vFrames}f${trimTag}${jTag}`);
     } else {
       run(['-y', '-hide_banner', '-loglevel', 'error', '-i', c.file,
-        '-vf', `trim=start_frame=${jFrames}:end_frame=${frames},setpts=PTS-STARTPTS,fps=${fps},${normFilter(W, H)}${grade}${blur}`,
-        '-af', `atrim=start=0:end=${aDur.toFixed(4)},asetpts=PTS-STARTPTS${fadeIn}${fadeOut}`,
+        '-vf', `trim=start_frame=${vStartFrame}:end_frame=${endFrame},setpts=PTS-STARTPTS,fps=${fps},${normFilter(W, H)}${grade}${blur}`,
+        '-af', `atrim=start=${aStartSec.toFixed(4)}:end=${aEndSec.toFixed(4)},asetpts=PTS-STARTPTS${fadeIn}${fadeOut}`,
         '-r', String(fps), '-c:v', 'libx264', '-crf', crf, '-preset', 'medium', '-pix_fmt', 'yuv420p',
         '-c:a', 'aac', '-b:a', abr, '-ar', '48000', '-ac', '2', dst], `normalize ${c.id}`);
     }
@@ -125,6 +200,9 @@ if (lead > 0) {
 
 const totalSec = (total + leadFrames) / fps;
 console.log(`  预计 ${totalSec.toFixed(2)}s / ${total + leadFrames} 帧`);
+if (activeSrtPath) {
+  console.log(`  字幕: ${path.basename(activeSrtPath)}（${srtCueCount} 条，模式=${burnSrt ? 'burn-in 硬烧录' : 'mov_text 软字幕'}）`);
+}
 if (DRY) {
   for (const t of timeline) console.log(`  ${t.start + leadFrames}..${t.start + t.frames + leadFrames}  ${t.id}  ${t.frames}f`);
   process.exit(0);
@@ -223,6 +301,34 @@ if (Math.abs(Number(best.input_i) - lufs) > 1) {
   console.log(`  注意：目标 ${lufs} LUFS 未达成。源素材过轻/动态范围过大时，限幅到 ${tp} dBTP 后就压不动了，需先做压缩或重出音频。`);
 }
 
+if (activeSrtPath) {
+  const muxSrc = path.join(build, 'master_nosub.mp4');
+  fs.copyFileSync(outFile, muxSrc);
+  const buildSrt = path.join(build, 'sub_input.srt');
+  fs.copyFileSync(activeSrtPath, buildSrt);
+  if (burnSrt) {
+    const r = spawnSync(FF, [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-i', 'master_nosub.mp4',
+      '-vf', 'subtitles=sub_input.srt',
+      '-c:v', 'libx264', '-crf', crf, '-preset', 'medium', '-pix_fmt', 'yuv420p',
+      '-c:a', 'copy', '-movflags', '+faststart', outFile,
+    ], { encoding: 'utf8', cwd: build });
+    if (r.status !== 0) { console.error(`[FAIL] burn subtitles\n${(r.stderr || '').slice(-1500)}`); process.exit(1); }
+    console.log(`  字幕已硬烧录进画面 (${srtCueCount} 条)`);
+  } else {
+    run([
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-i', muxSrc, '-sub_charenc', 'UTF-8', '-i', buildSrt,
+      '-map', '0:v', '-map', '0:a', '-map', '1:s',
+      '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'mov_text',
+      '-metadata:s:s:0', 'language=chi', '-metadata:s:s:0', 'handler_name=Chinese',
+      '-disposition:s:0', 'default', '-movflags', '+faststart', outFile,
+    ], 'mux mov_text srt');
+    console.log(`  字幕已无损封装为 mov_text 软字幕轨 (${srtCueCount} 条)`);
+  }
+}
+
 // EDL（plan.edl 与 clips[].file 一样是相对 plan 目录的路径，按 ROOT 解析，不按 cwd）
 if (plan.edl) {
   const edlPath = path.resolve(ROOT, plan.edl);
@@ -241,4 +347,4 @@ if (plan.edl) {
 }
 
 const out = probe(FF, outFile);
-console.log(`\n完成 ${path.basename(outFile)} | ${out.width}x${out.height} ${out.duration.toFixed(3)}s ${Math.round(out.duration * fps)}f ${out.hasAudio ? '有音频' : '无音频'}`);
+console.log(`\n完成 ${path.basename(outFile)} | ${out.width}x${out.height} ${out.duration.toFixed(3)}s ${Math.round(out.duration * fps)}f ${out.hasAudio ? '有音频' : '无音频'}${out.hasSubtitle ? ' 有字幕' : ''}`);

@@ -48,7 +48,12 @@
     "VAEDecodeAudio",
     "VAELoader",
     "VHS_VideoCombine",
+    "easy cleanGpuUsed",
     "图像缩放范围孤海"
+  ],
+  "_optional_legacy_lora": [
+    "Qwen21-bfs_body_swap_v1.0_qwen_2.1.safetensors",
+    "Qwen21-bfs_head_v1.1_qwen_2.1.safetensors"
   ],
   "models": {
     "unet": [
@@ -59,7 +64,7 @@
     "clip": [
       "qwen3.5_9b_int8_convrot.safetensors",
       "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
-      "qwen3vl_8b_int8_convrot.safetensors"
+      "qwen3vl_8b_int8_convrot_uc.safetensors"
     ],
     "vae": [
       "flux2-vae.safetensors",
@@ -71,9 +76,7 @@
       "Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors",
       "Minimax\\minimax_h3_singularity_v2_lora_avg_rank_351_bf16.safetensors",
       "Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors",
-      "Qwen2.1 一致性无偏移_GH_V1.0.safetensors",
-      "Qwen21-bfs_body_swap_v1.0_qwen_2.1.safetensors",
-      "Qwen21-bfs_head_v1.1_qwen_2.1.safetensors"
+      "Qwen2.1 一致性无偏移_GH_V1.0.safetensors"
     ],
     "upscaler": [
       "minimax_h3_latent_upscaler_3d_fp16.safetensors"

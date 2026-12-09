@@ -17,18 +17,18 @@
 
 ## Qwen 工作流（`YZ金鱼-Qwen_image_2.1-超强多合一.json`）
 
-模板 `qwen_edit.json`（32 节点）保留的节点：
+模板 `qwen_edit.json`（30 节点，经 S01 堂屋 A/B 实测切为默认：已去除 `355/356`、`62` 直连 `354` 并配反灰雾 `negative_prompt` 与 `cfg=1.6`；含 `355/356` 旧版备份为 `qwen_edit_bfs.json`）：
 
 | 节点 | 类型 | 作用 |
 |---|---|---|
-| 1 / 2 / 3 | UNETLoader / CLIPLoader / VAELoader | qwen-image-2.1-turbo-int8 + qwen3vl_8b + vae |
+| 1 / 2 / 3 | UNETLoader / CLIPLoader / VAELoader | qwen-image-2.1-turbo-int8 + qwen3vl_8b_uc + vae |
 | 339 | QwenImage21Cache | 模型缓存 |
-| 354 / 355 / 356 | LoraLoaderModelOnly | 一致性 0.5 / bfs_head 1.0 / bfs_body_swap 1.0（串联，mode 0） |
+| 354 | LoraLoaderModelOnly | 一致性 0.5（直连 `62`，去除 `355 bfs_head` / `356 bfs_body_swap` 防残影与道具叠影） |
 | 54 / 127 / 129 / 141 / 142 / 143 / 144 / 145 | LoadImage | 参考图 1~8（按需保留前 N 槽，多余整条删除） |
 | 318~325 | 图像缩放范围孤海 | 长边限制 2048 / 32 对齐（与 1~8 槽一一对应） |
 | 83 | PrimitiveStringMultiline | 提示词输入 |
-| 125 | TextEncodeQwenImage21GH | `image_01..10` 插槽、prompt、latent 尺寸 |
-| 62 | CFGGuider | cfg 1.3 |
+| 125 | TextEncodeQwenImage21GH | `image_01..10` 插槽、prompt、anti-haze `negative_prompt`、latent 尺寸 |
+| 62 | CFGGuider | cfg 1.6（提升暗部黑位与微反差） |
 | 67 | RandomNoise | 种子（换卡只改这里） |
 | 60 / 68 | KSamplerSelect / ManualSigmas | euler_ancestral，9 步 sigma 串 |
 | 70 / 69 / 64 | SamplerCustomAdvanced / VAEDecode / SaveImage | 采样、解码、保存 |

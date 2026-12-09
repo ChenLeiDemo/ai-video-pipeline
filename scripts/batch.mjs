@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // 批量执行：支持 plan.json，或直接吃投产包目录（--production-dir）
-// 投产包目录优先读包内 batch-plan.json（comfy-production 2.1 作业级契约：分片作业、站位图、
+// 投产包目录优先读包内 batch-plan.json（comfy-production 2.1 作业级契约：分片作业、站位定格帧、
 // 逐作业 renderMode / expectedFrames）；目录里没有 batch-plan.json 才回退解析段卡 index.md（1.x 旧包）。
 // 直接把 batch-plan.json 当 plan 文件传入等价。默认走 h3_pass1.json（0.7MP 一采单出，≤8s/192帧）；
 // 旧包 >8s 长镜头加 --pass2 切回 h3_pass2.json（新版包照作业 renderMode 执行，不看 --pass2）
 // 用法:
-//   node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--pass2] [--force]
-//   node batch.mjs --production-dir DIR [--assets DIR] [--only E01-03,E01-04] [--prefix EP01] [--pass2] [--dry] [--force]
+//   node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--pass2] [--plates-only] [--qwen-template default|bfs|PATH] [--crop-face] [--force]
+//   node batch.mjs --production-dir DIR [--assets DIR] [--only E01-03,E01-04] [--prefix EP01] [--pass2] [--plates-only] [--dry] [--force]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,7 @@ const val = (name, dflt) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : dflt;
 };
 const has = name => args.includes(name);
-const VALUE_FLAGS = new Set(['--prefix', '--assets', '--base', '--timeout', '--production-dir', '--only', '--out']);
+const VALUE_FLAGS = new Set(['--prefix', '--assets', '--base', '--timeout', '--production-dir', '--only', '--out', '--qwen-template']);
 let planFile = null;
 for (let i = 0; i < args.length; i++) {
   if (VALUE_FLAGS.has(args[i])) { i++; continue; }
@@ -42,6 +42,8 @@ const PROD_DIR = val('--production-dir', null);
 const ONLY = val('--only', null) ? new Set(val('--only', '').split(',').map(s => s.trim()).filter(Boolean)) : null;
 const DRY = has('--dry');
 const PREFIX = val('--prefix', PROD_DIR ? path.basename(path.resolve(PROD_DIR)) : 'agent');
+const INPUT_PREFIX = PREFIX.replace(/[\\/:*?"<>|]/g, '_');
+const inputName = base => (INPUT_PREFIX ? `${INPUT_PREFIX}__${base}` : base);
 // 未给 --assets 时按项目布局找母稿目录（05-资产/母稿 → 05-资产 → cwd），省得每次手传
 function defaultAssets() {
   const roots = [process.cwd(), PROD_DIR ? path.resolve(PROD_DIR, '..') : null];
@@ -57,6 +59,10 @@ function defaultAssets() {
 const ASSETS = val('--assets', defaultAssets());
 const TIMEOUT = Number(val('--timeout', '2400'));
 const PASS2 = has('--pass2');
+const PLATES_ONLY = has('--plates-only');
+const QWEN_TPL = val('--qwen-template', 'default');
+const CROP_FACE = has('--crop-face');
+const CROP_FACE_REPLACE = args.includes('--crop-face=replace');
 const VIDEO_KIND = PASS2 ? 'p2' : 'p1';
 const VIDEO_SAVE_NODE = PASS2 ? '114' : '116';
 // 新版投产包（comfy-production 2.1+）：包头声明契约，作业自带 renderMode / expectedFrames
@@ -72,8 +78,14 @@ const log = m => {
   fs.appendFileSync(path.join(process.cwd(), 'batch.log'), s + '\n');
 };
 
+const qwenTplPath = QWEN_TPL === 'bfs'
+  ? path.join(HERE, '../templates/qwen_edit_bfs.json')
+  : (QWEN_TPL && QWEN_TPL !== 'default' && QWEN_TPL !== 'nobfs'
+    ? path.resolve(QWEN_TPL)
+    : path.join(HERE, '../templates/qwen_edit.json'));
+
 const tpl = {
-  qwen: JSON.parse(fs.readFileSync(path.join(HERE, '../templates/qwen_edit.json'), 'utf8')).prompt,
+  qwen: JSON.parse(fs.readFileSync(qwenTplPath, 'utf8')).prompt,
   p1: JSON.parse(fs.readFileSync(path.join(HERE, '../templates/h3_pass1.json'), 'utf8')).prompt,
   p2: JSON.parse(fs.readFileSync(path.join(HERE, '../templates/h3_pass2.json'), 'utf8')).prompt,
   moss: JSON.parse(fs.readFileSync(path.join(HERE, '../templates/moss_t2i.json'), 'utf8')).prompt,
@@ -124,6 +136,15 @@ async function upload(filePath, name) {
 }
 // 本次批跑前序作业已产出的文件（同计划链式资产优先于旧 ASSETS，且新产出强制重传到 ComfyUI input）
 const producedInRun = new Map();
+function isInputAlreadySynced(srcPath, dstName) {
+  const dstPath = path.join(INPUT, dstName);
+  if (samePath(srcPath, dstPath)) return true;
+  if (!fs.existsSync(dstPath) || !fs.existsSync(srcPath)) return false;
+  const srcStat = fs.statSync(srcPath);
+  const dstStat = fs.statSync(dstPath);
+  if (srcStat.size !== dstStat.size) return false;
+  return fs.readFileSync(srcPath).equals(fs.readFileSync(dstPath));
+}
 function samePath(a, b) {
   const pa = path.resolve(a);
   const pb = path.resolve(b);
@@ -152,9 +173,16 @@ function resolveRef(ref) {
 async function ensure(ref) {
   const hit = producedInRun.get(ref) || producedInRun.get(path.basename(ref));
   const p = resolveRef(ref);
-  const name = path.basename(p);
+  const name = inputName(path.basename(p));
+  const dst = path.join(INPUT, name);
+  let stale = false;
+  if (fs.existsSync(dst)) {
+    const srcStat = fs.statSync(p);
+    const dstStat = fs.statSync(dst);
+    stale = srcStat.size !== dstStat.size || srcStat.mtimeMs > dstStat.mtimeMs + 1000;
+  }
   const mustUpload = Boolean(hit && hit.path === p && hit.fresh);
-  if (mustUpload || !(inputList.has(name) && fs.existsSync(path.join(INPUT, name)))) {
+  if (mustUpload || stale || !(inputList.has(name) && fs.existsSync(dst))) {
     await upload(p, name);
     if (hit && hit.path === p) hit.fresh = false;
   }
@@ -200,10 +228,10 @@ function framesFor(seconds) {
   return n + ((22 - (n % 17)) % 17);
 }
 
-function buildImage(job, resolvedRefs = null) {
+function buildImage(job, resolvedRefs = null, promptOverride = null) {
   const g = structuredClone(tpl.qwen);
   const refs = resolvedRefs ?? job.image.refs;
-  if (refs.length < 1 || refs.length > 8) throw new Error(`${job.id}: 母图/站位图参考图需 1~8 张`);
+  if (refs.length < 1 || refs.length > 8) throw new Error(`${job.id}: 锚图/站位定格帧参考图需 1~8 张`);
   refs.forEach((name, i) => {
     const [load, resize] = QWEN_SLOT[i + 1];
     g[load].inputs.image = name;
@@ -215,7 +243,7 @@ function buildImage(job, resolvedRefs = null) {
     delete g[resize];
     delete g['125'].inputs[`image_0${n}`];
   }
-  g['83'].inputs.value = job.image.prompt;
+  g['83'].inputs.value = promptOverride ?? job.image.prompt;
   g['67'].inputs.noise_seed = job.image.seed ?? job.seed ?? 1;
   g['125'].inputs.latent_width = job.image.width ?? 1376;
   g['125'].inputs.latent_height = job.image.height ?? 768;
@@ -414,7 +442,7 @@ async function main() {
 
   if (DRY) {
     const modeTag = V21 ? `batch-plan ${plan.schemaVersion} / renderProfile=${plan.renderProfile ?? plan.planType ?? '-'}` : `legacy_pass2=${PASS2 ? 'on' : 'off'}`;
-    console.log(`Dry-run: 共 ${plan.jobs.length} 个作业（${modeTag}, prefix=${PREFIX}, out=${OUT_ROOT}, assets=${ASSETS}）`);
+    console.log(`Dry-run: 共 ${plan.jobs.length} 个作业（${modeTag}, prefix=${PREFIX}, out=${OUT_ROOT}, assets=${ASSETS}${PLATES_ONLY ? ', --plates-only' : ''}${QWEN_TPL !== 'default' ? `, qwen=${QWEN_TPL}` : ''}${CROP_FACE ? ', --crop-face' : ''}）`);
     if (PROD_DIR && RESOLVED_PROD_DIR && path.resolve(PROD_DIR) !== RESOLVED_PROD_DIR) {
       console.log(`  自动探测到子目录投产包：${RESOLVED_PROD_DIR}`);
     }
@@ -449,6 +477,10 @@ async function main() {
       const v = job.video;
       if (!v) continue;
       vids++;
+      if (PLATES_ONLY) {
+        console.log(`  ${job.id} | SKIP_VIDEO(--plates-only) | ${v.seconds}s (${v.expectedFrames ?? framesFor(v.seconds)}f)`);
+        continue;
+      }
       const jobPass2 = V21 ? job.renderMode === 'h3_pass2' : PASS2;
       if (jobPass2) pass2Jobs++;
       const calcF = v.expectedFrames ?? framesFor(v.seconds);
@@ -477,15 +509,53 @@ async function main() {
       if (needsUpgrade) blocked++;
       console.log(`  ${job.id} | ${v.seconds}s (${calcF}f) | ${v.renderMode ?? (jobPass2 ? 'h3_pass2' : 'h3_pass1')} | ${v.aspectRatio || 'default'} | refs=${v.refs.join(',')}${tailTag}${relArchive ? ` | archive=${relArchive}` : ''} | prompt=${v.prompt.length}c | ${status}${overLimit}${missingRefs.length ? ' | MISSING:' + missingRefs.join(',') : ''}`);
     }
-    console.log(V21
-      ? `就绪：${vids} 个视频作业 / ${pass2Jobs} 个 h3_pass2 / ${blocked} 个需要临时改档${t2is || imgs ? `（另含 ${t2is} 个 t2i / ${imgs} 个 image）` : ''}`
-      : `就绪：${vids} 个视频作业 / ${pass2Jobs} 个 pass2（legacy）`);
+    if (PLATES_ONLY) {
+      console.log(`--plates-only 预览：就绪 ${t2is + imgs} 个前置出图（t2i=${t2is}, 站位定格帧/变体=${imgs}），跳过 ${vids} 个视频作业`);
+    } else {
+      console.log(V21
+        ? `就绪：${vids} 个视频作业 / ${pass2Jobs} 个 h3_pass2 / ${blocked} 个需要临时改档${t2is || imgs ? `（另含 ${t2is} 个 t2i / ${imgs} 个 image）` : ''}`
+        : `就绪：${vids} 个视频作业 / ${pass2Jobs} 个 pass2（legacy）`);
+    }
     return 0;
   }
 
   await loadInputs();
   const done = {};
   const report = [];
+  const plateReviewItems = [];
+  let skippedVideoByPlatesOnly = 0;
+
+  const prepareQwenInputs = async (job, baseRefs, baseNames) => {
+    const outNames = [...baseNames];
+    let promptText = String(job.image?.prompt ?? '');
+    if (!(CROP_FACE || CROP_FACE_REPLACE)) return { refs: outNames, prompt: promptText };
+    const cropDir = path.join(process.cwd(), '_cropped_faces');
+    for (let idx = 0; idx < baseRefs.length; idx++) {
+      const refStr = baseRefs[idx];
+      let srcPath = null;
+      try { srcPath = resolveRef(refStr); } catch { continue; }
+      const base = path.basename(srcPath);
+      if (!/^C\d+(?:@[^.]*)?\.(png|jpe?g|webp)$/i.test(base)) continue;
+      const sz = pngSize(srcPath);
+      if (!sz || sz.width < sz.height * 1.4) continue;
+      const cropW = Math.max(64, Math.floor((sz.width * 0.46) / 2) * 2);
+      const stem = base.replace(/\.(png|jpe?g|webp)$/i, '');
+      fs.mkdirSync(cropDir, { recursive: true });
+      const cropLocal = path.join(cropDir, `${job.id}_${stem}_face.png`);
+      const cr = spawnSync(FF, ['-y', '-hide_banner', '-loglevel', 'error', '-i', srcPath, '-vf', `crop=${cropW}:${sz.height}:0:0`, cropLocal], { encoding: 'utf8' });
+      if (cr.status !== 0 || !fs.existsSync(cropLocal)) continue;
+      const faceName = inputName(`${stem}_face.png`);
+      await upload(cropLocal, faceName);
+      if (CROP_FACE_REPLACE || outNames.length >= 8) {
+        outNames[idx] = faceName;
+      } else {
+        outNames.push(faceName);
+        const newSlot = outNames.length;
+        promptText = `${promptText} Facial identity close-up reference: <image${newSlot}> (left-panel portrait cropped from <image${idx + 1}>; preserve outfit and shoes from <image${idx + 1}>).`;
+      }
+    }
+    return { refs: outNames, prompt: promptText };
+  };
 
   try {
     for (const job of plan.jobs) {
@@ -502,11 +572,13 @@ async function main() {
       if (reused && !FORCE) {
         log(`  复用 ${path.basename(reused)}`);
         // 复用的产物不在 ComfyUI input 对应目标路径时，按需强制上传一次，避免下游误取 input 中残留的同名旧图
-        const needsUpload = !samePath(reused, path.join(INPUT, path.basename(reused)));
-        if (!needsUpload) inputList.add(path.basename(reused));
+        const t2iInputName = inputName(path.basename(reused));
+        const needsUpload = !isInputAlreadySynced(reused, t2iInputName);
+        if (!needsUpload) inputList.add(t2iInputName);
         recordProduced(reused, relArchive, needsUpload);
         done[job.id] = { png: reused };
         report.push({ id: job.id, stage: 't2i', file: reused, skipped: true });
+        plateReviewItems.push({ id: job.id, stage: 't2i', useFor: job.assetId ?? job.id, file: reused, refs: [], prompt: job.t2i.prompt, skipped: true });
         continue;
       }
       const g = buildT2i({ ...job, seed });
@@ -529,38 +601,42 @@ async function main() {
         fs.copyFileSync(file.abs, archivePath);
         finalPng = archivePath;
       }
-      const needsUpload = !samePath(finalPng, path.join(INPUT, path.basename(finalPng)));
-      if (!needsUpload) inputList.add(path.basename(finalPng));
+      const t2iInputName = inputName(path.basename(finalPng));
+      const needsUpload = !isInputAlreadySynced(finalPng, t2iInputName);
+      if (!needsUpload) inputList.add(t2iInputName);
       recordProduced(finalPng, relArchive, needsUpload);
       done[job.id] = { png: finalPng };
       log(`  资产 ${path.basename(finalPng)} ${size ? size.width + 'x' + size.height : ''} ${r.secs}s`);
       report.push({ id: job.id, stage: 't2i', file: finalPng, secs: r.secs });
+      plateReviewItems.push({ id: job.id, stage: 't2i', useFor: job.assetId ?? job.id, file: finalPng, refs: [], prompt: job.t2i.prompt, skipped: false });
       continue;
     }
 
-    // 站位图 / 资产变体作业（kind: image）：只出图，不出视频
+    // 站位定格帧 / 资产变体作业（kind: image）：只出图，不出视频
     if (job.kind === 'image' && job.image) {
       const relArchive = job.archiveFile || job.expectedArchiveFile || null;
       const archivePath = relArchive ? path.resolve(OUT_ROOT, relArchive) : null;
-      const uploadName = relArchive ? path.basename(relArchive) : `${job.id}_PLATE.png`;
+      const uploadName = inputName(relArchive ? path.basename(relArchive) : `${job.id}_PLATE.png`);
       const reused = archivePath ? (fs.existsSync(archivePath) ? archivePath : null) : findExisting(job.id, 'PLATE');
       if (reused && !FORCE) {
         // 复用的出图产物不在 ComfyUI input 目标路径时，按需延迟上传（供下游 @plate 或文件名引用使用）
-        const needsUpload = !samePath(reused, path.join(INPUT, uploadName));
+        const needsUpload = !isInputAlreadySynced(reused, uploadName);
         if (!needsUpload) inputList.add(uploadName);
         const rec = recordProduced(reused, relArchive, needsUpload);
         done[job.id] = { png: reused, input: uploadName, rec };
         log(`  复用出图 ${path.basename(reused)}`);
         report.push({ id: job.id, stage: 'plate', file: reused, skipped: true });
+        plateReviewItems.push({ id: job.id, stage: 'plate', useFor: job.useFor ?? job.assetId ?? '-', file: reused, refs: job.image.refs ?? [], prompt: job.image.prompt, skipped: true });
         continue;
       }
       const imgRefs = [];
       for (const r of job.image.refs) imgRefs.push(await ensure(r));
-      const g = buildImage({ ...job, seed }, imgRefs);
+      const prepared = await prepareQwenInputs(job, job.image.refs, imgRefs);
+      const g = buildImage({ ...job, seed }, prepared.refs, prepared.prompt);
       const gp = path.join(process.cwd(), `${job.id}_plate.json`);
       fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
-      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(imgRefs.length), '--base', BASE], { encoding: 'utf8' });
-      if (chk.status !== 0) throw new Error(`站位图/变体校验失败\n${chk.stdout}${chk.stderr}`);
+      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(prepared.refs.length), '--base', BASE], { encoding: 'utf8' });
+      if (chk.status !== 0) throw new Error(`站位定格帧/变体校验失败\n${chk.stdout}${chk.stderr}`);
       const id = await submit(g);
       const r = await wait(id, 900);
       const file = r.files.find(f => /\.png$/i.test(f.name));
@@ -571,12 +647,13 @@ async function main() {
         fs.copyFileSync(file.abs, archivePath);
         finalPng = archivePath;
       }
-      const needsUpload = !samePath(finalPng, path.join(INPUT, uploadName));
+      const needsUpload = !isInputAlreadySynced(finalPng, uploadName);
       if (!needsUpload) inputList.add(uploadName);
       const rec = recordProduced(finalPng, relArchive, needsUpload);
       done[job.id] = { png: finalPng, input: uploadName, rec };
       log(`  出图 ${path.basename(finalPng)} ${r.secs}s（供 ${job.useFor ?? job.assetId ?? '?'} 使用）`);
       report.push({ id: job.id, stage: 'plate', file: finalPng, secs: r.secs });
+      plateReviewItems.push({ id: job.id, stage: 'plate', useFor: job.useFor ?? job.assetId ?? '-', file: finalPng, refs: job.image.refs ?? [], prompt: prepared.prompt, skipped: false });
       continue;
     }
 
@@ -585,17 +662,19 @@ async function main() {
     if (job.image) {
       const reused = findExisting(job.id, 'KF');
       if (reused && !FORCE) {
-        const name = `${job.id}_KF.png`;
+        const name = inputName(`${job.id}_KF.png`);
         if (!(inputList.has(name) && fs.existsSync(path.join(INPUT, name)))) await upload(reused, name);
         kf = name;
         log(`  复用母图 ${path.basename(reused)}`);
+        plateReviewItems.push({ id: job.id, stage: 'image', useFor: job.id, file: reused, refs: job.image.refs ?? [], prompt: job.image.prompt, skipped: true });
       } else {
         const kfRefs = [];
         for (const r of job.image.refs) kfRefs.push(await ensure(r));
-        const g = buildImage({ ...job, seed }, kfRefs);
+        const prepared = await prepareQwenInputs(job, job.image.refs, kfRefs);
+        const g = buildImage({ ...job, seed }, prepared.refs, prepared.prompt);
         const gp = path.join(process.cwd(), `${job.id}_image.json`);
         fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
-        const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(kfRefs.length), '--base', BASE], { encoding: 'utf8' });
+        const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(prepared.refs.length), '--base', BASE], { encoding: 'utf8' });
         if (chk.status !== 0) throw new Error(`母图校验失败\n${chk.stdout}${chk.stderr}`);
         const id = await submit(g);
         const r = await wait(id, 900);
@@ -604,11 +683,20 @@ async function main() {
         const size = pngSize(file.abs);
         if (job.image.width && size && size.width !== job.image.width) throw new Error(`${job.id}: 母图宽 ${size.width} ≠ ${job.image.width}`);
         if (job.image.height && size && size.height !== job.image.height) throw new Error(`${job.id}: 母图高 ${size.height} ≠ ${job.image.height}`);
-        await upload(file.abs, `${job.id}_KF.png`);
-        kf = `${job.id}_KF.png`;
+        const kfName = inputName(`${job.id}_KF.png`);
+        await upload(file.abs, kfName);
+        kf = kfName;
         log(`  母图 ${path.basename(file.abs)} ${size ? size.width + 'x' + size.height : ''} ${r.secs}s`);
         report.push({ id: job.id, stage: 'image', file: file.abs, secs: r.secs });
+        plateReviewItems.push({ id: job.id, stage: 'image', useFor: job.id, file: file.abs, refs: job.image.refs ?? [], prompt: prepared.prompt, skipped: false });
       }
+    }
+
+    if (PLATES_ONLY && job.video) {
+      skippedVideoByPlatesOnly++;
+      log(`  [--plates-only] 已跳过视频作业 ${job.id}（请先核验全部站位定格帧后再去掉 --plates-only 续跑）`);
+      report.push({ id: job.id, stage: 'video', skippedByPlatesOnly: true });
+      continue;
     }
 
     // 查找尾帧来源成片（内存 done → 同计划 archiveFile → 新版产物目录 → 投产包归档目录 → ComfyUI output）
@@ -678,8 +766,9 @@ async function main() {
         const out = path.join(process.cwd(), `${job.id}_tail.png`);
         const r = spawnSync(FF, ['-y', '-hide_banner', '-loglevel', 'error', '-sseof', '-0.2', '-i', src, '-frames:v', '1', out]);
         if (r.status !== 0) throw new Error(`${job.id}: 抽尾帧失败`);
-        await upload(out, `${job.id}_tail.png`);
-        tail = `${job.id}_tail.png`;
+        const tailName = inputName(`${job.id}_tail.png`);
+        await upload(out, tailName);
+        tail = tailName;
         log(`  首帧续接来自 ${tailSourceId}（${firstFrame.tailMode || job.tailMode || 'hard'}，源：${path.basename(src)}）`);
       }
       const refs = [];
@@ -688,9 +777,9 @@ async function main() {
           if (!kf) throw new Error(`${job.id}: 用了 @kf 但没有生成母图`);
           refs.push(path.basename(kf));
         } else if (ref === '@plate') {
-          // 站位图作业产物按需上传到 input（覆盖可能残留的同名旧图），直接使用该文件名
+          // 站位定格帧作业产物按需上传到 input（覆盖可能残留的同名旧图），直接使用该文件名
           const plate = done[`${job.id}_plate`];
-          if (!plate?.png) throw new Error(`${job.id}: 使用了 @plate 但站位图作业没有产出`);
+          if (!plate?.png) throw new Error(`${job.id}: 使用了 @plate 但站位定格帧作业没有产出`);
           const plateName = plate.input || path.basename(plate.png);
           const mustUpload = Boolean(plate.rec?.fresh);
           if (mustUpload || !(inputList.has(plateName) && fs.existsSync(path.join(INPUT, plateName)))) {
@@ -740,6 +829,13 @@ async function main() {
       done[job.id] = { video: finalPath, [kind]: finalPath, ...(p1Debug ? { p1: p1Debug.abs } : {}) };
       log(`  成片 ${path.basename(finalPath)} ${meta.width}x${meta.height} ${meta.duration}s ${r.secs}s`);
       report.push({ id: job.id, stage: 'video', mode: kind, file: finalPath, p1: jobPass2 ? p1Debug?.abs : finalPath, p2: jobPass2 ? finalPath : undefined, frames: wantFrames, secs: r.secs, meta });
+      try {
+        await fetch(`${BASE}/free`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ unload_models: true, free_memory: true }),
+        });
+      } catch {}
     }
     }
   } finally {
@@ -753,8 +849,43 @@ async function main() {
     } catch {}
   }
 
-  fs.writeFileSync(path.join(process.cwd(), 'batch_report.json'), JSON.stringify({ report, done }, null, 1), 'utf8');
-  log('全部完成');
+  if (PLATES_ONLY) {
+    fs.mkdirSync(OUT_ROOT, { recursive: true });
+    const reviewJsonPath = path.join(OUT_ROOT, 'plates-review.json');
+    const reviewMdPath = path.join(OUT_ROOT, 'plates-review.md');
+    fs.writeFileSync(reviewJsonPath, JSON.stringify({
+      mode: 'plates-only',
+      generatedAt: new Date().toISOString(),
+      qwenTemplate: QWEN_TPL,
+      cropFace: Boolean(CROP_FACE || CROP_FACE_REPLACE),
+      skippedVideoCount: skippedVideoByPlatesOnly,
+      items: plateReviewItems,
+    }, null, 2), 'utf8');
+    const mdLines = [
+      '# 站位定格帧与前置出图停机核验单（--plates-only）',
+      '',
+      `- 产出数量：${plateReviewItems.length} 项（已跳过 ${skippedVideoByPlatesOnly} 个视频作业）`,
+      `- Qwen 模板：\`${QWEN_TPL}\`｜面部裁剪：\`${CROP_FACE || CROP_FACE_REPLACE ? '启用' : '关闭'}\``,
+      '',
+      '## 6 项停机核验要点（逐张看图核对通过后再去掉 --plates-only 续跑）',
+      '',
+      '1. 目标切在场人数准确（无缺人、无延后入场角色混入）；',
+      '2. 左右站位、人物距离及视线/朝向轴线与分镜/账本一致；',
+      '3. 冻结时刻为目标切 t=0.0s 起手静态瞬间（无运动残影、非高潮后态）；',
+      '4. 坐/站/半起身姿态与手持/桌面道具准确无穿插；',
+      '5. 景别及机位空景几何与本镜一致，无多余文字/乱码（汉字 ≤4 字或景深虚化）；',
+      '6. 五官清晰还原角色设定板左栏（约 46%–50%）正面半身像，未误抓右栏光滑简笔轮廓或换脸崩坏。',
+      '',
+      '| 作业 | 类型 | 用途/目标 | 输出文件 | 参考图 | 状态 |',
+      '| --- | --- | --- | --- | --- | --- |',
+      ...plateReviewItems.map(it => `| ${it.id} | ${it.stage} | ${it.useFor} | ${it.file} | ${(it.refs || []).join(', ') || '-'} | ${it.skipped ? '复用' : '新出'} |`),
+    ];
+    fs.writeFileSync(reviewMdPath, mdLines.join('\n') + '\n', 'utf8');
+    log(`⏸ --plates-only 停机验收：已完成 ${plateReviewItems.length} 项前置出图并跳过 ${skippedVideoByPlatesOnly} 个视频作业。请检查 ${reviewMdPath} 合格后，去掉 --plates-only 直接续跑（已出图自动跳过复用）。`);
+  }
+
+  fs.writeFileSync(path.join(process.cwd(), 'batch_report.json'), JSON.stringify({ report, done, platesOnly: PLATES_ONLY, plateReviewItems }, null, 1), 'utf8');
+  log(PLATES_ONLY ? '前置出图完成（--plates-only 停机等待验收）' : '全部完成');
   return 0;
 }
 

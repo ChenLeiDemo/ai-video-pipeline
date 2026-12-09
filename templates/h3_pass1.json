@@ -16,6 +16,7 @@
       "Node 65/78/79 串联 MysticXXX_MMH3-V5-ref2va (0.5) + Singularity_v2 (0.5) + pika_h3_flex_ref2va_v1 (1.0)",
       "Node 7 shift_video=6 / shift_audio=3；Node 21 er_sde / Node 22 simple 6 步",
       "Node 12 默认 9:16 竖屏 0.7MP（640x1152）；横屏改 aspect_ratio 为 16:9 (Widescreen) → 1152x640",
+      "Node 202 使用 easy cleanGpuUsed 在 #9 编码完成后强制卸载 25GB TE，避免与 #13 的 20GB UNET 挤爆 32GB 内存",
       "Node 201 使用 RTXVideoSuperResolution (2x ULTRA)，将一采出图直出为 1280x2304（或 2304x1280），后续总装无需再放大",
       "Node 115/116 使用原生 CreateVideo + SaveVideo 输出单文件 MP4（不再额外保留无音轨副本）"
     ]
@@ -140,6 +141,15 @@
           0
         ],
         "latent_image": [
+          "202",
+          0
+        ]
+      }
+    },
+    "202": {
+      "class_type": "easy cleanGpuUsed",
+      "inputs": {
+        "anything": [
           "9",
           1
         ]
