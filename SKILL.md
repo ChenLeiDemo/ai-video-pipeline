@@ -72,7 +72,7 @@ node scripts/comfy_run.mjs ch01.json --timeout 300
 | `125.image_01..0N` | 与文档 `<image1..N>` 一一对应，**数量必须相等**（上游 `blockingPlate` 已由编译器将 `<Picture N>` 机械转写为 `<imageN>`） |
 | `67.noise_seed` | 换卡就换整数 |
 | `64.filename_prefix` | `EP01/KF-05A` 之类 |
-| `125.latent_width/height` | 默认 1376×768；单图局部修复可用 1024×576 |
+| `125.latent_width/height` | 默认 1920×1088（统一 16:9 横屏出图；`batch` 链路经 `check_graph` 规格集校验仅此一项）；手动单图局部修复可用 1024×576，不经批量规格校验 |
 
 - `batch.mjs` 默认使用优化版 `qwen_edit.json`（无 `355/356`、`cfg=1.6` + `negative_prompt` 去灰）；仅需对比旧版时可传 `--qwen-template bfs`，叠加 `--crop-face` 从 16:9 角色三区设定板左栏（46%）自动裁出清晰正面半身像送入 Qwen。
 
@@ -242,7 +242,7 @@ node scripts/batch.mjs --production-dir "<项目>/production-E01" --assets "<项
 {"jobs":[{
   "id": "EP01_SEG05",
   "seed": 20261121805,
-  "image": {"prompt": "…", "refs": ["SC-01.png","CH-01.png"], "width": 1376, "height": 768},
+  "image": {"prompt": "…", "refs": ["SC-01.png","CH-01.png"], "width": 1920, "height": 1088},
   "video": {"prompt": "…", "seconds": 8, "refs": ["@kf","CH-01.png","CH-05A.png"]},
   "tail": "EP01_SEG07"
 }]}
