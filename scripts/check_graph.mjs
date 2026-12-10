@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 提交前校验：占位符、节点类、必填、连线、参考图数量、帧数、分块、输出前缀
-// 用法: node check_graph.mjs <graph.json> [--frames N] [--images N] [--pictures N]
+// 用法: node check_graph.mjs <graph.json> [--frames N] [--images N] [--pictures N] [--seed N] [--width N --height N]
 //        [--base http://127.0.0.1:8188] [--allow-default-prefix]
 import fs from 'node:fs';
 
@@ -110,6 +110,25 @@ async function main() {
     const expect = val('--pictures', null);
     if (expect && Number(expect) !== wired) err(`预期 Picture ${expect} 张，实际接 ${wired} 张`);
     if (h3Node.inputs?.ref_image_size === 'max') warn(`${h3Id}.ref_image_size=max 会慢数倍，除非有明确理由`);
+  }
+
+  // 3b. Qwen latent 规格与种子对账（可选参数，未传则跳过；batch 调用时必传）
+  {
+    const expectW = val('--width', null); const expectH = val('--height', null);
+    if (g['125']?.class_type === 'TextEncodeQwenImage21GH' && (expectW || expectH)) {
+      const lw = g['125'].inputs?.latent_width; const lh = g['125'].inputs?.latent_height;
+      const specOk = (Number(lw) === 1920 && Number(lh) === 1088) || (Number(lw) === 1088 && Number(lh) === 1920);
+      if (!specOk) err(`125.latent ${lw}x${lh} 不在现行规格集 {1920x1088, 1088x1920}，旧包规格已过期，请从 ai-drama-skills 重新导出 batch-plan`);
+      else if (expectW && expectH && (Number(expectW) !== Number(lw) || Number(expectH) !== Number(lh))) err(`声明尺寸 ${expectW}x${expectH} 与 125.latent ${lw}x${lh} 不一致`);
+    }
+    const expectSeed = val('--seed', null);
+    if (expectSeed !== null && expectSeed !== '') {
+      const seedNodes = [['67', 'noise_seed'], ['649', 'seed'], ['15', 'seed']].filter(([id, k]) => g[id]?.inputs && k in g[id].inputs);
+      for (const [id, k] of seedNodes) {
+        if (Number(g[id].inputs[k]) !== Number(expectSeed)) err(`${id}.${k}=${g[id].inputs[k]} 与计划种子 ${expectSeed} 不一致`);
+      }
+      if (!seedNodes.length) warn('未找到主种子节点（67/649/15），种子未对账');
+    }
   }
 
   // 4. 帧数与分块

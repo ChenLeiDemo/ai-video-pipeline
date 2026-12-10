@@ -8,6 +8,7 @@
 //   node batch.mjs plan.json [--prefix agent] [--assets DIR] [--base URL] [--timeout 2400] [--pass2] [--plates-only] [--stop-after-plate] [--seed N] [--qwen-template default|bfs|PATH] [--crop-face] [--force]
 //   node batch.mjs --production-dir DIR [--assets DIR] [--only E01-03,E01-04] [--prefix EP01] [--pass2] [--plates-only] [--stop-after-plate] [--seed N] [--dry] [--force]
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -443,6 +444,13 @@ function pngSize(file) {
 
 // seeds.jsonl：<id, seed> 行式记录，存在 cwd / 资产目录 / 产物目录下都认
 let SEEDS = null;
+// 与 ai-drama-skills 编译层 resolveDefaultSeed 逐字同算法：剧名先切生成后缀再哈希，保证双仓对同一剧名算出同一主种子
+function seedFromSourceText(sourceText) {
+  const core = String(sourceText ?? '').split(/[·|｜]/)[0].trim();
+  const hex = createHash('sha256').update(core || String(sourceText ?? ''), 'utf8').digest('hex').slice(0, 8);
+  return (parseInt(hex, 16) % 900000000) + 100000000;
+}
+
 function recallSeed(id) {
   if (SEEDS === null) {
     SEEDS = new Map();
@@ -478,10 +486,13 @@ async function main() {
   // 契约识别：新版包（comfy-production 2.1+）逐作业自带 renderMode / expectedFrames；旧包走 legacy_pass2
   V21 = Number(plan.schemaVersion) >= 2.1 && plan.executorContract === 'ai-video-pipeline-batch-plan';
   OUT_ROOT = path.resolve(val('--out', path.join(OUTPUT, PREFIX)));
+  const HASH_FALLBACK_SEED = plan.source ? seedFromSourceText(plan.source) : null;
+  const PLAN_SEED_PREVIEW = CLI_SEED ?? plan.defaultSeed ?? HASH_FALLBACK_SEED ?? 202612091;
+  let warnedConstSeed = false;
 
   if (DRY) {
     const modeTag = V21 ? `batch-plan ${plan.schemaVersion} / renderProfile=${plan.renderProfile ?? plan.planType ?? '-'}` : `legacy_pass2=${PASS2 ? 'on' : 'off'}`;
-    console.log(`Dry-run: 共 ${plan.jobs.length} 个作业（${modeTag}, prefix=${PREFIX}, out=${OUT_ROOT}, assets=${ASSETS}${PLATES_ONLY ? ', --plates-only' : ''}${QWEN_TPL !== 'default' ? `, qwen=${QWEN_TPL}` : ''}${CROP_FACE ? ', --crop-face' : ''}）`);
+    console.log(`Dry-run: 共 ${plan.jobs.length} 个作业（${modeTag}, prefix=${PREFIX}, out=${OUT_ROOT}, assets=${ASSETS}${PLATES_ONLY ? ', --plates-only' : ''}${QWEN_TPL !== 'default' ? `, qwen=${QWEN_TPL}` : ''}${CROP_FACE ? ', --crop-face' : ''}, planSeed=${PLAN_SEED_PREVIEW}${CLI_SEED === null && plan.defaultSeed == null && HASH_FALLBACK_SEED === null ? '（无剧名信息，常量兜底）' : ''}）`);
     if (PROD_DIR && RESOLVED_PROD_DIR && path.resolve(PROD_DIR) !== RESOLVED_PROD_DIR) {
       console.log(`  自动探测到子目录投产包：${RESOLVED_PROD_DIR}`);
     }
@@ -630,8 +641,12 @@ async function main() {
     for (const job of plan.jobs) {
     if (!job.id) throw new Error('job 缺 id');
     log(`== ${job.id}`);
-    // seed 确定性优先级：CLI --seed → 作业 seed → 计划级 defaultSeed（整剧主种子）→ seeds.jsonl 召回 → 常量兜底（不再随机）
-    const seed = CLI_SEED ?? job.seed ?? plan.defaultSeed ?? recallSeed(job.id) ?? 202612091;
+    // seed 确定性优先级：CLI --seed → 作业 seed → 计划级 defaultSeed（整剧主种子）→ seeds.jsonl 召回 → 剧名哈希兜底 → 常量（日志明示，不再随机）
+    const seed = CLI_SEED ?? job.seed ?? plan.defaultSeed ?? recallSeed(job.id) ?? HASH_FALLBACK_SEED ?? 202612091;
+    if (seed === 202612091 && CLI_SEED === null && job.seed == null && plan.defaultSeed == null && HASH_FALLBACK_SEED === null && !warnedConstSeed) {
+      console.error(`⚠️ ${job.id}: 计划缺少剧名信息（source 为空），种子回退统一常量 202612091——同常量将用于本批所有无种子作业，请回上游 ai-drama-skills 重新导出计划`);
+      warnedConstSeed = true;
+    }
     if (recallSeed(job.id) === undefined) {
       try { fs.appendFileSync(path.join(process.cwd(), 'seeds.jsonl'), `${JSON.stringify({ id: job.id, seed })}\n`); } catch {}
       if (SEEDS) SEEDS.set(job.id, seed);
@@ -657,7 +672,7 @@ async function main() {
       const g = buildT2i({ ...job, seed });
       const gp = path.join(process.cwd(), `${job.id}_t2i.json`);
       fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
-      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--base', BASE], { encoding: 'utf8' });
+      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--seed', String(job.t2i?.seed ?? seed), '--base', BASE], { encoding: 'utf8' });
       if (chk.status !== 0) throw new Error(`资产校验失败\n${chk.stdout}${chk.stderr}`);
       const id = await submit(g);
       const r = await wait(id, 600);
@@ -725,7 +740,7 @@ async function main() {
       const g = buildImage({ ...job, seed }, prepared.refs, prepared.prompt);
       const gp = path.join(process.cwd(), `${job.id}_plate.json`);
       fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
-      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(prepared.refs.length), '--base', BASE], { encoding: 'utf8' });
+      const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(prepared.refs.length), '--seed', String(job.image?.seed ?? seed), '--width', String(g['125'].inputs.latent_width), '--height', String(g['125'].inputs.latent_height), '--base', BASE], { encoding: 'utf8' });
       if (chk.status !== 0) throw new Error(`站位定格帧/变体校验失败\n${chk.stdout}${chk.stderr}`);
       const id = await submit(g);
       const r = await wait(id, 900);
@@ -769,7 +784,7 @@ async function main() {
         const g = buildImage({ ...job, seed }, prepared.refs, prepared.prompt);
         const gp = path.join(process.cwd(), `${job.id}_image.json`);
         fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
-        const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(prepared.refs.length), '--base', BASE], { encoding: 'utf8' });
+        const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(prepared.refs.length), '--seed', String(job.image?.seed ?? seed), '--width', String(g['125'].inputs.latent_width), '--height', String(g['125'].inputs.latent_height), '--base', BASE], { encoding: 'utf8' });
         if (chk.status !== 0) throw new Error(`母图校验失败\n${chk.stdout}${chk.stderr}`);
         const id = await submit(g);
         const r = await wait(id, 900);
@@ -898,6 +913,7 @@ async function main() {
         path.join(HERE, 'check_graph.mjs'), gp,
         '--pictures', String(refs.length),
         '--frames', String(wantFrames),
+        '--seed', String(job.video?.seed ?? seed),
         '--base', BASE,
       ], { encoding: 'utf8' });
       if (chk.status !== 0) throw new Error(`视频校验失败\n${chk.stdout}${chk.stderr}`);
