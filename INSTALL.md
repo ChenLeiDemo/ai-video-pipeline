@@ -36,7 +36,7 @@
 | 目录 | 文件 |
 |---|---|
 | `diffusion_models` | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8.safetensors`、`Qwen2.1\qwen-image-2.1-turbo-int8_convrot.safetensors`、`Minimax\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors` |
-| `text_encoders` | `qwen3.5_9b_int8_convrot.safetensors`、`qwen3vl_8b_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_int8_convrot.safetensors` |
+| `text_encoders` | `qwen3.5_9b_ultra_uncensored_heretic_int8_convrot.safetensors`、`qwen3vl_8b_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_int8_convrot.safetensors` |
 | `vae` | `flux2-vae.safetensors`、`qwen_image_2.1_vae_bf16.safetensors`、`minimax\minimax_h3_audio_vae_fp32.safetensors`、`minimax\minimax_h3_video_vae_fp16.safetensors` |
 | `loras` | `Qwen2.1 一致性无偏移_GH_V1.0.safetensors`、`Qwen21-bfs_head_v1.1_qwen_2.1.safetensors`、`Qwen21-bfs_body_swap_v1.0_qwen_2.1.safetensors` |
 | `latent_upscale_models` | `minimax_h3_latent_upscaler_3d_fp16.safetensors` |

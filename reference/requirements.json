@@ -62,7 +62,7 @@
       "Qwen2.1\\qwen-image-2.1-turbo-int8_convrot.safetensors"
     ],
     "clip": [
-      "qwen3.5_9b_int8_convrot.safetensors",
+      "qwen3.5_9b_ultra_uncensored_heretic_int8_convrot.safetensors",
       "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
       "qwen3vl_8b_int8_convrot_uc.safetensors"
     ],
@@ -74,7 +74,6 @@
     ],
     "lora": [
       "Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors",
-      "Minimax\\minimax_h3_singularity_v2_lora_avg_rank_351_bf16.safetensors",
       "Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors",
       "Qwen2.1 一致性无偏移_GH_V1.0.safetensors"
     ],

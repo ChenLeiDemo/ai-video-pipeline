@@ -116,8 +116,8 @@ node scripts/assemble.mjs production-E01/assemble-plan.json --dir <产物根>
 | `templates/moss_t2i.json` | 17 节点，Moody Moss V5 Spectrum 文生图（1080p 两采，定妆照/场景/道具） |
 | `templates/qwen_edit.json` | 30 节点，Qwen 多参考图编辑（默认主用：去 `355/356`、`cfg=1.6` + 反灰雾抑制，支持 1–8 槽） |
 | `templates/qwen_edit_bfs.json` | 32 节点，保留 `355/356` `bfs_head`/`bfs_body_swap` 的旧版备份模板 |
-| `templates/h3_pass1.json` | 27 节点，**默认** H3 0.7MP 一采 + RTX VSR 2× 直出（≤8s，1280×2304 MP4） |
-| `templates/h3_pass2.json` | 34 节点，**备选**一采 + 二采分块直出（>8s 长镜头用） |
+| `templates/h3_pass1.json` | 28 节点，**默认** H3 0.7MP 一采（含节点 8 `spark-attn` 稀疏注意力）+ RTX VSR 2× 直出（≤8s，1280×2304 MP4） |
+| `templates/h3_pass2.json` | 33 节点，**备选**一采 + 二采分块直出（>8s 长镜头用） |
 | `scripts/doctor.mjs` | 环境体检 |
 | `scripts/check_graph.mjs` | 提交前校验 |
 | `scripts/comfy_run.mjs` | 提交 / 轮询 / 报错 / 记账（结束自动 `/free`） |

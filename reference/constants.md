@@ -50,7 +50,7 @@ agent 侧超时建议：生图 600s，一采 900s，二采 1800s。
 
 ## 一采 / 二采的选用
 
-- **投产默认走 `templates/h3_pass1.json`（0.7MP 一采直出）**：不使用 `BlockSparseAttention (sol-attn)` 稀疏注意力，避免 2–4s 运动镜头网格纹理；稳定支持 `≤ 8s / 192 帧`。
+- **投产默认走 `templates/h3_pass1.json`（0.7MP 一采直出）**：节点 `8` `BlockSparseAttention (spark-attn, keep_percent=20, 0.2~0.9, dense_blocks=0-2,-1, sink=exact_kv_and_rows)` 已正式启用（2026-12-10 E02-15 / 175f A/B：0.48.1 冷启动 569.52s vs 0.47.1 基线 594.39s，采样 424.78s vs 450.30s，抽帧无网格纹理；同条件含 MLP 分块收益，勿单独归因 Spark）；稳定支持 `≤ 8s / 192 帧`。PCIe 采样（Gen5×8）稳态接收中位数约 36MB/s，无持续大搬运。
 - **仅 `> 8s` 长镜头切 `--pass2`（`templates/h3_pass2.json`）**：同一提交内二采复用一采 latent（`23 ← 13.denoised_output`），含时间分块防 OOM。
 
 ## 错误原文对照
@@ -67,8 +67,8 @@ agent 侧超时建议：生图 600s，一采 900s，二采 1800s。
 ## 模板与工作流的差异（不要"修回去"）
 
 - 模板不含任何 `SetNode/GetNode/Reroute/Note/Label/忽略多组孤海` —— 这些是前端虚拟节点，API 里不存在。
-- 模板中 `65/78/79` 三个 LoRA（`MysticXXX` / `Singularity v2` / `pika_h3_flex`）**已启用**；仅旁路未使用的 `80`、旧 `91~96` `VHS_VideoCombine` 多文件保存，以及 `204` `RelayVSR Video Upscaler`。
-- 默认一采模板 `h3_pass1.json` 已故意移除 `8`（`BlockSparseAttention`），不要加回稀疏注意力。
+- 模板中 `65/79` 两个 LoRA（`MysticXXX` / `pika_h3_flex`）**已启用**（已移除 `78 Singularity v2`）；仅旁路未使用的 `80`、旧 `91~96` `VHS_VideoCombine` 多文件保存，以及 `204` `RelayVSR Video Upscaler`。
+- 默认一采模板 `h3_pass1.json` 已内置 `8`（`BlockSparseAttention (spark-attn)`）插在 SigmaShift(7) 与 LoRA 链(65) 之间，不要拆掉或改参数。
 - `9` 的 `prompt` 前缀（`For the target video, at 0.00 seconds…` 或 `subject_definitions:`）必须整段保留，删掉会失去参考图指令；`ref_image_size` 保持 `"match"`。
 - `9` 的 width/height/length widget 值是死值，实际由 `12` 和 `66` 的连线决定。
 
@@ -127,5 +127,5 @@ python_embeded\python.exe -s ComfyUI\main.py
 | 加速 | `ModelAttentionBackend (comfy kitchen attention)` + `SpectrumMOSSImageAdaptive` + `ModelSamplingAuraFlow (shift=5)` |
 | 耗时 | **70.1s**（`--free` 冷启动含加载模型）；**65.1s/张**（模型已热） |
 | 连续出图 | 横屏 `1920×1088` + 竖屏 `1088×1920` 连跑 2 张无 OOM，换尺寸不重建模型 |
-| 模型 | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8` + `qwen3.5_9b_int8_convrot` + `flux2-vae`（不挂 LoRA，不走 4K SeedVR2） |
+| 模型 | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8` + `qwen3.5_9b_ultra_uncensored_heretic_int8_convrot` + `flux2-vae`（不挂 LoRA，不走 4K SeedVR2） |
 | 身份一致性 | 同角色换装不要重 T2I，改走 Qwen 多图编辑（§4） |

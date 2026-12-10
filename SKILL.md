@@ -85,7 +85,7 @@ node scripts/comfy_run.mjs kf.json --timeout 600
 
 ## 5. 视频生成（H3 0.7MP 一采直出，默认主流程）
 
-基于 `H3_hybrid_b25-49_单采_三LoRA.json`（`Minimax\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8` + 节点 `65/78/79` 串联三 LoRA：`MysticXXX_MMH3-V5-ref2va (0.5)` + `minimax_h3_singularity_v2_lora_avg_rank_351_bf16 (0.5)` + `pika_h3_flex_ref2va_v1_bf16 (1.0)` + 节点 `5` `ModelAttentionBackend (comfy kitchen attention)`，已移除 `BlockSparseAttention` 避免运动网格纹理），投产默认走 `templates/h3_pass1.json` 一采直出；只改这几处：
+基于 `H3_hybrid_b25-49_单采_三LoRA.json`（`Minimax\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8` + 节点 `65/79` 串联双 LoRA：`MysticXXX_MMH3-V5-ref2va (0.5)` + `pika_h3_flex_ref2va_v1_bf16 (1.0)` + 节点 `5` `ModelAttentionBackend (comfy kitchen attention)`，节点 `8` `BlockSparseAttention (spark-attn, keep_percent=20, 0.2~0.9, dense_blocks=0-2,-1)` 已正式启用，插在 SigmaShift 与 LoRA 链之间（2026-12-10 E02-15 A/B 验证：569.52s vs 基线 594.39s、抽帧无网格纹理）），投产默认走 `templates/h3_pass1.json` 一采直出；只改这几处：
 
 | 字段 | 填什么 |
 |---|---|
@@ -203,7 +203,7 @@ node scripts/assemble.mjs plan.json --burn-srt        # 需要硬字幕发布版
 ## 11. 不要做的
 
 - 不要提交 UI 画布 JSON，不要试图"点开关"。
-- 不要随意拆掉模板中已启用的三 LoRA 链（`65/78/79`）；一采模板不要加回 `Node 8`（`BlockSparseAttention`，会引入运动网格纹理），也不要启用已旁路的 `204` RelayVSR。
+- 不要随意拆掉模板中已启用的三 LoRA 链（`65/78/79`）；一采模板的 `Node 8`（`BlockSparseAttention (spark-attn)`）已正式启用，不要拆掉或改其参数（keep 20% / 0.2~0.9 / dense_blocks 0-2,-1 / sink exact_kv_and_rows）；也不要启用已旁路的 `204` RelayVSR。
 - Qwen：不要碰 `34/35`（提示词优化器，与主链无关）；默认使用已验证的 `qwen_edit.json`（去 `355/356`、`62` 连 `354`、`cfg=1.6` + 去灰负向词），需要回退 `bfs` LoRA 时再传 `--qwen-template bfs`。
 - 不要给 `15`（或 Qwen `67`）填 -1：API 只认字面值，随机由 agent 自己生成。
 
@@ -269,7 +269,7 @@ node scripts/verify_output.mjs out.mp4 --frames 192 --audio --width 1280 --heigh
 - `templates/moss_t2i.json` — 17 节点，Moody Moss V5 Spectrum 文生图（1080p 双阶段精修，资产定妆照/场景）
 - `templates/qwen_edit.json` — 30 节点，支持 1–8 参考图编辑（默认主用，去 `355/356`、`cfg=1.6` + 反灰雾负向提示词）
 - `templates/qwen_edit_bfs.json` — 32 节点，保留 `355/356` `bfs_head`/`bfs_body_swap` 的旧版备份模板（通过 `--qwen-template bfs` 调用）
-- `templates/h3_pass1.json` — 27 节点，**默认** 0.7MP 一采 + `RTXVideoSuperResolution` 2× 直出（`1280×2304` / `2304×1280`，`mp4/h264`，≤8s）
+- `templates/h3_pass1.json` — 28 节点，**默认** 0.7MP 一采（含节点 `8` `BlockSparseAttention (spark-attn)`）+ `RTXVideoSuperResolution` 2× 直出（`1280×2304` / `2304×1280`，`mp4/h264`，≤8s）
 - `templates/h3_pass2.json` — 34 节点，**备选**一采 + 二采分块直出（>8s 长镜头用，另有 4 份 `h3_pass2_*.json` 底模对比模板）
 - `scripts/check_graph.mjs` — 提交前校验（占位符/类/必填/连线/参考图数/帧数/分块/前缀）
 - `scripts/comfy_run.mjs` — 提交/轮询/报错/记账（结束自动 `/free`，可用 `--keep-loaded` 关闭）

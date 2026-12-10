@@ -2,7 +2,7 @@
   "_meta": {
     "purpose": "MiniMax H3 二采直出（hybrid_fl2va_ref2va_b25-49 + 三LoRA，一次提交跑完一采 352x608 + 二采 704x1216，mov/prores 输出）",
     "workflow": "8G工作流_V10分块二采.json（comfy kitchen + b25-49 + 三LoRA + V10 时间分块）",
-    "model": "Minimax\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors + Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors (0.5) + Minimax\\minimax_h3_singularity_v2_lora_avg_rank_351_bf16.safetensors (0.5) + Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors (1.0)",
+    "model": "Minimax\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors + Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors (0.5) + Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors (1.0)",
     "required_edits": [
       "9.prompt",
       "67.value（md 原样秒数）",
@@ -12,7 +12,7 @@
       "所有 LoadImage.image：换成本项目参考图文件名"
     ],
     "notes": [
-      "Node 1 换为 hybrid_fl2va_ref2va_b25-49-int8，Node 65/78/79 串联 MysticXXX (0.5) + Singularity_v2 (0.5) + pika_h3_flex (1.0)",
+      "Node 1 换为 hybrid_fl2va_ref2va_b25-49-int8，Node 65/79 串联 MysticXXX (0.5) + pika_h3_flex (1.0)",
       "Node 5 使用 ModelAttentionBackend (comfy kitchen attention)，Node 7 SigmaShift 6/3，Node 8 BlockSparseAttention (sol-attn)",
       "Node 21/22 使用 er_sde / simple / 6 步；Node 34/31 使用 MMH3TemporalSplitParamsV10 (124/22) + MMH3SplitUpscale",
       "Node 12 默认 9:16 竖屏 0.2MP（一采 352x608 → 2x 二采 704x1216）；横屏改 aspect_ratio 为 16:9 (Widescreen)"
@@ -370,22 +370,11 @@
         "value": 8
       }
     },
-    "78": {
-      "class_type": "LoraLoaderModelOnly",
-      "inputs": {
-        "model": [
-          "65",
-          0
-        ],
-        "lora_name": "Minimax\\minimax_h3_singularity_v2_lora_avg_rank_351_bf16.safetensors",
-        "strength_model": 0.5
-      }
-    },
     "79": {
       "class_type": "LoraLoaderModelOnly",
       "inputs": {
         "model": [
-          "78",
+          "65",
           0
         ],
         "lora_name": "Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors",

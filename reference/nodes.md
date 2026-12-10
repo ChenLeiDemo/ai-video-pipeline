@@ -39,12 +39,12 @@
 
 ## H3 工作流（默认一采 `H3_hybrid_b25-49_单采_三LoRA.json` / 备选二采 `8G工作流_V10分块二采.json`）
 
-默认模板 `h3_pass1.json`（27 节点）保留：
+默认模板 `h3_pass1.json`（28 节点）保留：
 
 | 节点 | 类型 | 作用 |
 |---|---|---|
 | 1 / 2 / 3 / 4 | UNETLoader / CLIPLoader / VAELoader×2 | `Minimax\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8` + `qwen3vl_32b` + `minimax\` 音视频 VAE |
-| 5 → 7 → 65 → 78 → 79 | ModelAttentionBackend → SigmaShift → Lora×3 | `comfy kitchen attention` + `6,3` + 串联三 LoRA：`MysticXXX (0.5)` → `Singularity v2 (0.5)` → `pika_h3_flex (1.0)` |
+| 5 → 7 → 8 → 65 → 79 | ModelAttentionBackend → SigmaShift → BlockSparseAttention → Lora×2 | `comfy kitchen attention` + `6,3` + `spark-attn` (keep 20%, 0.2~0.9, dense 0-2,-1, sink exact_kv_and_rows) + 串联双 LoRA：`MysticXXX (0.5)` → `pika_h3_flex (1.0)` |
 | 57 / 206 / 209 | LoadImage | Picture 1 / 2 / 3（默认保留 3 槽，按需增删 `212..216` 至 8 槽） |
 | 12 | ResolutionSelector | `9:16 (Portrait Widescreen)`, `0.7MP`, `32`（一采 `640×1152`；横屏改 `16:9` → `1152×640`） |
 | 67 → 66 | PrimitiveFloat → ComfyMathExpression | 秒数 → `17k+5` 帧数（一采上限 `8s / 192 帧`） |
@@ -61,8 +61,8 @@
 
 - `SetNode` / `GetNode` / `忽略多组孤海`（Node `84`）：前端虚拟节点，API 里直接连线。
 - `60/61/62`（提示词中转）：API 里直接把提示词写入 `9.prompt`。
-- `8`（`BlockSparseAttention`）：默认一采模板 `h3_pass1.json` 已移除，避免运动时引入稀疏网格纹理。
-- `80`（空置第 4 个 `LoraLoaderModelOnly`）：原工作流内已旁路（当前仅启用 `65/78/79` 三个 LoRA）。
+- `8`（`BlockSparseAttention`）：一采模板已启用 `spark-attn` 变体（2026-12-10 E02-15 A/B 抽帧验证无网格纹理），不要拆掉或改回 `sol-attn`。
+- `80`（空置第 4 个 `LoraLoaderModelOnly`）：原工作流内已旁路（`78 Singularity v2` 已移除，当前启用 `65/79` 两个 LoRA）。
 - `96` 等旧 `VHS_VideoCombine` 多文件预览节点：已统一精简为 `115/116`（或二采 `113/114`）原生 `CreateVideo + SaveVideo` 单文件直出。
 - `204`（`RelayVSR Video Upscaler` 子图）：原工作流已旁路；如需 2× 超分可另接 `RTXVideoSuperResolution`。
 
@@ -72,7 +72,7 @@
 
 | 节点 | 类型 | 作用 |
 |---|---|---|
-| 761 / 755 / 757 | UNETLoader / CLIPLoader / VAELoader | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8` + `qwen3.5_9b_int8_convrot` (`moss_image`) + `flux2-vae` |
+| 761 / 755 / 757 | UNETLoader / CLIPLoader / VAELoader | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8` + `qwen3.5_9b_ultra_uncensored_heretic_int8_convrot` (`moss_image`) + `flux2-vae` |
 | 856 → 926 → 899 | ModelAttentionBackend → SpectrumMOSSImageAdaptive → ModelSamplingAuraFlow | `comfy kitchen attention` + Spectrum 自适应加速 + AuraFlow `shift=5` |
 | 627 / 859 | CLIPTextEncode | 正向 / 负向提示词 |
 | 698 | EmptyFlux2LatentImage | 一采基础尺寸（默认 1280×720，竖构图 720×1280） |

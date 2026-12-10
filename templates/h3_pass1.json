@@ -2,7 +2,7 @@
   "_meta": {
     "purpose": "MiniMax H3 单采 + RTX VSR 2x 模板（0.7MP 640x1152 → 1280x2304 竖屏 / 1152x640 → 2304x1280 横屏，comfy kitchen attention + 三LoRA，单 MP4 输出）",
     "workflow": "H3_hybrid_b25-49_单采_三LoRA.json",
-    "model": "Minimax\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors + Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors (0.5) + Minimax\\minimax_h3_singularity_v2_lora_avg_rank_351_bf16.safetensors (0.5) + Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors (1.0)",
+    "model": "Minimax\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors + Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors (0.5) + Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors (1.0)",
     "required_edits": [
       "9.prompt",
       "67.value（md 原样秒数，上限 8s / 192 帧）",
@@ -12,8 +12,8 @@
       "所有 LoadImage.image：换成本项目参考图文件名"
     ],
     "notes": [
-      "Node 5 使用 ModelAttentionBackend (comfy kitchen attention)，已移除 Node 8 BlockSparseAttention 避免稀疏网格纹理",
-      "Node 65/78/79 串联 MysticXXX_MMH3-V5-ref2va (0.5) + Singularity_v2 (0.5) + pika_h3_flex_ref2va_v1 (1.0)",
+      "Node 5 使用 ModelAttentionBackend (comfy kitchen attention)；Node 8 BlockSparseAttention (spark-attn, keep_percent=20, 0.2~0.9, dense_blocks=0-2,-1, sink=exact_kv_and_rows) 插在 Node 7 与三LoRA链之间（2026-12-10 E02-15 A/B 实测：175f 冷启动 569.52s vs 基线 594.39s，抽帧无网格纹理）",
+      "Node 65/79 串联 MysticXXX_MMH3-V5-ref2va (0.5) + pika_h3_flex_ref2va_v1 (1.0)",
       "Node 7 shift_video=6 / shift_audio=3；Node 21 er_sde / Node 22 simple 6 步",
       "Node 12 默认 9:16 竖屏 0.7MP（640x1152）；横屏改 aspect_ratio 为 16:9 (Widescreen) → 1152x640",
       "Node 202 使用 easy cleanGpuUsed 在 #9 编码完成后强制卸载 25GB TE，避免与 #13 的 20GB UNET 挤爆 32GB 内存",
@@ -68,6 +68,24 @@
         ],
         "shift_video": 6,
         "shift_audio": 3
+      }
+    },
+    "8": {
+      "class_type": "BlockSparseAttention",
+      "inputs": {
+        "model": [
+          "7",
+          0
+        ],
+        "selection": "spark-attn",
+        "selection.keep_percent": 20.0,
+        "start_percent": 0.2,
+        "end_percent": 0.9,
+        "dense_blocks": "0-2,-1",
+        "min_tokens": 12288,
+        "extra_tokens": 256,
+        "sink_conditioning": "exact_kv_and_rows",
+        "verbose": false
       }
     },
     "9": {
@@ -211,7 +229,7 @@
       "class_type": "LoraLoaderModelOnly",
       "inputs": {
         "model": [
-          "7",
+          "8",
           0
         ],
         "lora_name": "Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors",
@@ -234,22 +252,11 @@
         "value": 8
       }
     },
-    "78": {
-      "class_type": "LoraLoaderModelOnly",
-      "inputs": {
-        "model": [
-          "65",
-          0
-        ],
-        "lora_name": "Minimax\\minimax_h3_singularity_v2_lora_avg_rank_351_bf16.safetensors",
-        "strength_model": 0.5
-      }
-    },
     "79": {
       "class_type": "LoraLoaderModelOnly",
       "inputs": {
         "model": [
-          "78",
+          "65",
           0
         ],
         "lora_name": "Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors",
