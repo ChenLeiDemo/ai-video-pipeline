@@ -73,14 +73,27 @@ const VIDEO_SAVE_NODE = PASS2 ? '114' : '116';
 // 新版投产包（comfy-production 2.1+）：包头声明契约，作业自带 renderMode / expectedFrames
 let V21 = false;
 let OUT_ROOT = path.join(OUTPUT, PREFIX);
+// P5 产出集中（2026-12-10）：中间产物按产出根分区存放——日志与账本进 _logs、图谱 JSON 进 _graphs、
+// 裁脸与尾帧等中间文件进 _tmp。main() 定下 OUT_ROOT 后由 initLayout() 重算并建立目录；
+// 在此之前（参数解析期）先指向当前目录兜底，log() 写失败不中断主流程
+let LOGS_DIR = process.cwd();
+let GRAPHS_DIR = process.cwd();
+let TMP_DIR = process.cwd();
+function initLayout() {
+  LOGS_DIR = path.join(OUT_ROOT, '_logs');
+  GRAPHS_DIR = path.join(OUT_ROOT, '_graphs');
+  TMP_DIR = path.join(OUT_ROOT, '_tmp');
+  for (const d of [OUT_ROOT, LOGS_DIR, GRAPHS_DIR, TMP_DIR]) fs.mkdirSync(d, { recursive: true });
+}
 const FORCE = has('--force');
-const LEDGER = path.join(process.cwd(), 'batch_runs.jsonl');
 
 const log = m => {
   const s = `[${new Date().toISOString().slice(11, 19)}] ${m}`;
   console.log(s);
-  fs.appendFileSync(LEDGER, '');
-  fs.appendFileSync(path.join(process.cwd(), 'batch.log'), s + '\n');
+  try {
+    fs.appendFileSync(path.join(LOGS_DIR, 'batch_runs.jsonl'), '');
+    fs.appendFileSync(path.join(LOGS_DIR, 'batch.log'), s + '\n');
+  } catch {}
 };
 
 const qwenTplPath = QWEN_TPL === 'bfs'
@@ -442,7 +455,7 @@ function pngSize(file) {
   return i < 0 ? null : { width: b.readUInt32BE(i + 4), height: b.readUInt32BE(i + 8) };
 }
 
-// seeds.jsonl：<id, seed> 行式记录，存在 cwd / 资产目录 / 产物目录下都认
+// seeds.jsonl：<id, seed> 行式记录，现行位置在产出根 _logs/；旧位置（产出根根部 / 当前目录 / 资产目录）兼容存量继续认
 let SEEDS = null;
 // 与 ai-drama-skills 编译层 resolveDefaultSeed 逐字同算法：剧名先切生成后缀再哈希，保证双仓对同一剧名算出同一主种子
 function seedFromSourceText(sourceText) {
@@ -454,7 +467,7 @@ function seedFromSourceText(sourceText) {
 function recallSeed(id) {
   if (SEEDS === null) {
     SEEDS = new Map();
-    for (const dir of [process.cwd(), ASSETS, OUT_ROOT]) {
+    for (const dir of [LOGS_DIR, OUT_ROOT, process.cwd(), ASSETS]) {
       const f = path.join(dir, 'seeds.jsonl');
       if (!fs.existsSync(f)) continue;
       for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
@@ -467,6 +480,7 @@ function recallSeed(id) {
   return SEEDS.get(id);
 }
 function findExisting(id, kind) {
+  // 这里读的是 ComfyUI 输出目录（成片在归档前先落在那里），是读取源，不是产出根——产出落盘一律走 OUT_ROOT
   const dir = path.join(OUTPUT, PREFIX);
   if (!fs.existsSync(dir)) return null;
   const isVideo = kind === 'p1' || kind === 'p2';
@@ -485,14 +499,18 @@ async function main() {
   if (!Array.isArray(plan.jobs) || !plan.jobs.length) throw new Error('plan 缺 jobs[]');
   // 契约识别：新版包（comfy-production 2.1+）逐作业自带 renderMode / expectedFrames；旧包走 legacy_pass2
   V21 = Number(plan.schemaVersion) >= 2.1 && plan.executorContract === 'ai-video-pipeline-batch-plan';
-  OUT_ROOT = path.resolve(val('--out', path.join(OUTPUT, PREFIX)));
+  // P5 产出集中：缺省产出根 = 计划所在目录下的 <PREFIX> 子目录（保持 PREFIX 语义）；
+  // COMFY_OUTPUT 只作 ComfyUI 读写源图的根，不再作产出缺省根；硬编码路径兜底只保留给 ComfyUI 本身的定位
+  const PLAN_DIR = PROD_DIR ? (RESOLVED_PROD_DIR || path.resolve(PROD_DIR)) : path.dirname(path.resolve(planFile));
+  OUT_ROOT = path.resolve(val('--out', path.join(PLAN_DIR, PREFIX)));
+  initLayout();
   const HASH_FALLBACK_SEED = plan.source ? seedFromSourceText(plan.source) : null;
   const PLAN_SEED_PREVIEW = CLI_SEED ?? plan.defaultSeed ?? HASH_FALLBACK_SEED ?? 202612091;
   let warnedConstSeed = false;
 
   if (DRY) {
     const modeTag = V21 ? `batch-plan ${plan.schemaVersion} / renderProfile=${plan.renderProfile ?? plan.planType ?? '-'}` : `legacy_pass2=${PASS2 ? 'on' : 'off'}`;
-    console.log(`Dry-run: 共 ${plan.jobs.length} 个作业（${modeTag}, prefix=${PREFIX}, out=${OUT_ROOT}, assets=${ASSETS}${PLATES_ONLY ? ', --plates-only' : ''}${QWEN_TPL !== 'default' ? `, qwen=${QWEN_TPL}` : ''}${CROP_FACE ? ', --crop-face' : ''}, planSeed=${PLAN_SEED_PREVIEW}${CLI_SEED === null && plan.defaultSeed == null && HASH_FALLBACK_SEED === null ? '（无剧名信息，常量兜底）' : ''}）`);
+    log(`Dry-run: 共 ${plan.jobs.length} 个作业（${modeTag}, prefix=${PREFIX}, out=${OUT_ROOT}, assets=${ASSETS}${PLATES_ONLY ? ', --plates-only' : ''}${QWEN_TPL !== 'default' ? `, qwen=${QWEN_TPL}` : ''}${CROP_FACE ? ', --crop-face' : ''}, planSeed=${PLAN_SEED_PREVIEW}${CLI_SEED === null && plan.defaultSeed == null && HASH_FALLBACK_SEED === null ? '（无剧名信息，常量兜底）' : ''}）`);
     if (PROD_DIR && RESOLVED_PROD_DIR && path.resolve(PROD_DIR) !== RESOLVED_PROD_DIR) {
       console.log(`  自动探测到子目录投产包：${RESOLVED_PROD_DIR}`);
     }
@@ -609,7 +627,7 @@ async function main() {
     const outNames = [...baseNames];
     let promptText = String(job.image?.prompt ?? '');
     if (!(CROP_FACE || CROP_FACE_REPLACE)) return { refs: outNames, prompt: promptText };
-    const cropDir = path.join(process.cwd(), '_cropped_faces');
+    const cropDir = path.join(TMP_DIR, '_cropped_faces');
     for (let idx = 0; idx < baseRefs.length; idx++) {
       const refStr = baseRefs[idx];
       let srcPath = null;
@@ -648,7 +666,7 @@ async function main() {
       warnedConstSeed = true;
     }
     if (recallSeed(job.id) === undefined) {
-      try { fs.appendFileSync(path.join(process.cwd(), 'seeds.jsonl'), `${JSON.stringify({ id: job.id, seed })}\n`); } catch {}
+      try { fs.appendFileSync(path.join(LOGS_DIR, 'seeds.jsonl'), `${JSON.stringify({ id: job.id, seed })}\n`); } catch {}
       if (SEEDS) SEEDS.set(job.id, seed);
     }
 
@@ -670,7 +688,7 @@ async function main() {
         continue;
       }
       const g = buildT2i({ ...job, seed });
-      const gp = path.join(process.cwd(), `${job.id}_t2i.json`);
+      const gp = path.join(GRAPHS_DIR, `${job.id}_t2i.json`);
       fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
       const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--seed', String(job.t2i?.seed ?? seed), '--base', BASE], { encoding: 'utf8' });
       if (chk.status !== 0) throw new Error(`资产校验失败\n${chk.stdout}${chk.stderr}`);
@@ -724,9 +742,9 @@ async function main() {
           if (!tailIdForImage) throw new Error(`${job.id}: 定格帧引用了 @tail 但作业没有 tailFrom/after 来源`);
           const srcVideo = resolveTailVideo(tailIdForImage);
           if (!srcVideo) throw new Error(`${job.id}: 找不到尾帧来源成片 ${tailIdForImage}，请把它排在前面或先产出`);
-          const extractedImgTail = extractTailFrames(srcVideo, path.join(process.cwd(), `${job.id}_tailf`));
+          const extractedImgTail = extractTailFrames(srcVideo, path.join(TMP_DIR, `${job.id}_tailf`));
           if (!extractedImgTail.lastFrame) throw new Error(`${job.id}: 抽尾帧失败（来源 ${path.basename(srcVideo)}）`);
-          const imgTailLocal = path.join(process.cwd(), `${job.id}_tail.png`);
+          const imgTailLocal = path.join(TMP_DIR, `${job.id}_tail.png`);
           fs.copyFileSync(extractedImgTail.lastFrame, imgTailLocal);
           const tailName = inputName(`${job.id}_tail.png`);
           await upload(imgTailLocal, tailName);
@@ -738,7 +756,7 @@ async function main() {
       }
       const prepared = await prepareQwenInputs(job, job.image.refs, imgRefs);
       const g = buildImage({ ...job, seed }, prepared.refs, prepared.prompt);
-      const gp = path.join(process.cwd(), `${job.id}_plate.json`);
+      const gp = path.join(GRAPHS_DIR, `${job.id}_plate.json`);
       fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
       const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(prepared.refs.length), '--seed', String(job.image?.seed ?? seed), '--width', String(g['125'].inputs.latent_width), '--height', String(g['125'].inputs.latent_height), '--base', BASE], { encoding: 'utf8' });
       if (chk.status !== 0) throw new Error(`站位定格帧/变体校验失败\n${chk.stdout}${chk.stderr}`);
@@ -782,7 +800,7 @@ async function main() {
         for (const r of job.image.refs) kfRefs.push(await ensure(r));
         const prepared = await prepareQwenInputs(job, job.image.refs, kfRefs);
         const g = buildImage({ ...job, seed }, prepared.refs, prepared.prompt);
-        const gp = path.join(process.cwd(), `${job.id}_image.json`);
+        const gp = path.join(GRAPHS_DIR, `${job.id}_image.json`);
         fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
         const chk = spawnSync(process.execPath, [path.join(HERE, 'check_graph.mjs'), gp, '--images', String(prepared.refs.length), '--seed', String(job.image?.seed ?? seed), '--width', String(g['125'].inputs.latent_width), '--height', String(g['125'].inputs.latent_height), '--base', BASE], { encoding: 'utf8' });
         if (chk.status !== 0) throw new Error(`母图校验失败\n${chk.stdout}${chk.stderr}`);
@@ -873,8 +891,8 @@ async function main() {
       if (tailSourceId) {
         const src = findTailSource(tailSourceId);
         if (!src) throw new Error(`${job.id}: 找不到 ${tailSourceId} 的成片，请把它排在前面或先产出 ${tailSourceId}`);
-        const out = path.join(process.cwd(), `${job.id}_tail.png`);
-        const extractedTail = extractTailFrames(src, path.join(process.cwd(), `${job.id}_tailf`));
+        const out = path.join(TMP_DIR, `${job.id}_tail.png`);
+        const extractedTail = extractTailFrames(src, path.join(TMP_DIR, `${job.id}_tailf`));
         if (!extractedTail.lastFrame) throw new Error(`${job.id}: 抽尾帧失败`);
         fs.copyFileSync(extractedTail.lastFrame, out);
         log(`  尾帧接触条：末尾 ${extractedTail.frames.length} 帧${extractedTail.strip ? ` → ${path.basename(extractedTail.strip)}` : ''}`);
@@ -907,7 +925,7 @@ async function main() {
         }
       }
       const g = buildVideo({ ...job, seed }, refs, jobPass2);
-      const gp = path.join(process.cwd(), `${job.id}_video.json`);
+      const gp = path.join(GRAPHS_DIR, `${job.id}_video.json`);
       fs.writeFileSync(gp, JSON.stringify({ prompt: g }, null, 1), 'utf8');
       const chk = spawnSync(process.execPath, [
         path.join(HERE, 'check_graph.mjs'), gp,
@@ -990,6 +1008,8 @@ async function main() {
       '4. 坐/站/半起身姿态与手持/桌面道具准确无穿插；',
       '5. 景别及机位空景几何与本镜一致，无多余文字/乱码（汉字 ≤4 字或景深虚化）；',
       '6. 五官清晰还原角色设定板左栏（约 46%–50%）正面半身像，未误抓右栏光滑简笔轮廓或换脸崩坏。',
+      '7. 人数逐一清点：成图人数与板面计数句 N 一致（主角逐个对名、群演逐个计数）；',
+      '8. 群演不得克隆：群演无人与主角同脸、群演之间长相衣着互不相同、无清晰面部特写。',
       '',
       '| 作业 | 类型 | 用途/目标 | 输出文件 | 参考图 | 状态 |',
       '| --- | --- | --- | --- | --- | --- |',
@@ -999,7 +1019,7 @@ async function main() {
     log(`⏸ 停机验收：已完成 ${plateReviewItems.length} 项前置出图并跳过 ${skippedVideoByPlatesOnly} 个视频作业。请检查 ${reviewMdPath} 合格后，直接续跑（已出图自动跳过复用）。`);
   }
 
-  fs.writeFileSync(path.join(process.cwd(), 'batch_report.json'), JSON.stringify({ report, done, platesOnly: PLATES_ONLY, stoppedAfterPlate, plateReviewItems }, null, 1), 'utf8');
+  fs.writeFileSync(path.join(LOGS_DIR, 'batch_report.json'), JSON.stringify({ report, done, platesOnly: PLATES_ONLY, stoppedAfterPlate, plateReviewItems }, null, 1), 'utf8');
   log(stoppedAfterPlate ? '已停机（--stop-after-plate 等待核验）' : PLATES_ONLY ? '前置出图完成（--plates-only 停机等待验收）' : '全部完成');
   return 0;
 }

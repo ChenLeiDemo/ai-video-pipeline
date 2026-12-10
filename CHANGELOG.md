@@ -1,5 +1,12 @@
 # Changelog
 
+## P5 产出路径集中（本地施工，未推送） — 2026-12-10
+
+- **产出根改到计划旁边**：`batch.mjs` 未传 `--out` 时，产出根从 `COMFY_OUTPUT/<PREFIX>` 改为计划文件（或 `--production-dir` 探测到的投产包目录）所在目录下的 `<PREFIX>` 子目录；`COMFY_OUTPUT` 只作 ComfyUI 读写源图的根，硬编码路径兜底只保留给 ComfyUI 本身的定位，不再作产出根。
+- **中间产物分区**：`batch.log`、`batch_runs.jsonl`、`seeds.jsonl`、`batch_report.json` 写产出根 `_logs/`；各作业图谱 JSON（`*_plate.json`、`*_video.json`、`*_t2i.json`、`*_image.json`）写 `_graphs/`；裁脸目录与尾帧中间文件写 `_tmp/`；三个分区在启动时自动建立。`seeds.jsonl` 召回先读 `_logs/`，旧位置（产出根根部 / 当前目录 / 资产目录）兼容存量。
+- **归档进 assets/ 分区**：上游编译层 `archiveFile` 统一加 `assets/` 前缀（段成片、站位定格帧、资产作业、环视作业），`batch.mjs` 按 `OUT_ROOT/archiveFile` 落盘、总装按 `assemble-plan.json` 的 `file` 逐字读取，两边同源自动对齐；返修计划的 `rework/` 版本化路径不变。
+- **存量归拢不在本次范围**：既有散落产物（ComfyUI 输出目录、项目 outputs 等）未做搬移，归拢时须先复制验证再清旧位。
+
 ## 远程补缺修复（种子哈希兜底与校验对账） — 2026-12-10
 
 - **种子兜底改剧名哈希**：种子优先级改为 `--seed` > 作业种子 > 计划 `defaultSeed` > 历史召回 > 剧名哈希（与编译层逐字同算法：剧名先切生成后缀再哈希）> 常量末位；常量仅在计划缺剧名信息时触发且日志明示警告，干跑头部输出计划种子预览。

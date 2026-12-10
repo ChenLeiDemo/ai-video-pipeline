@@ -77,6 +77,7 @@ node scripts/assemble.mjs production-E01/assemble-plan.json --dir <产物根>
 - 帧数：按 `video.expectedFrames` 精确落图（反推 `expectedFrames / 24` 并保持 `66.expression` 的 `17k+5` 公式不变）；`check_graph.mjs` 同时支持字面量帧数的 `17k+5` 合法性校验且无告警噪音。
 - 参考图：`refs` 里的 `@plate` 取同名 `*_plate` 站位定格帧作业产出，`@tail` 取 `firstFrame.from` 的尾帧，`dedupeFrames` 生成阶段不裁（总装按 `trimHead` / `trimTail` 同步裁剪音画，并自动封装 `plan.srt` 软字幕或 `--burn-srt` 硬字幕）。
 - 产物单一事实源：所有 V2.1 作业（正常分片、局部返修、上游 `comfy-production assets --batch-plan` 资产计划）均写出 `archiveFile`，`batch.mjs` 一律按 `path.resolve(OUT_ROOT, job.archiveFile)` 落盘与断点复用（缺省退回 `<out>/<作业id>/<作业id>_p1.mp4`），总装按 `assemble-plan.json` 的 `file` 字段逐字读取，`--dir` 指向产物根。
+- 产出根与分区（P5 产出集中，2026-12-10）：未传 `--out` 时产出根 = 计划所在目录下的 `<PREFIX>` 子目录，不再缺省落进 `COMFY_OUTPUT`（该变量只作 ComfyUI 读写源图的根）；归档文件统一收进产出根的 `assets/` 分区（`archiveFile` 自带 `assets/` 前缀，总装 `--dir` 指向产出根逐字读取）；中间产物分区存放——`_logs/`（batch.log、batch_runs.jsonl、seeds.jsonl、batch_report.json）、`_graphs/`（各作业图谱 JSON）、`_tmp/`（裁脸与尾帧等中间文件），启动时自动建立；`seeds.jsonl` 召回先读 `_logs/`，旧位置（产出根根部 / 当前目录 / 资产目录）兼容存量继续认。
 - 目录探测：`--production-dir` 传入外层目录（如 `07-投产包/`）时自动探测唯一的子目录 `batch-plan.json`；若仅存在未解压的 `.zip` 或未导出的 `production.json`，给出清晰排错提示。
 - 无 `schemaVersion` 的旧包继续走 `legacy_pass2`（段级 + `--pass2` 二采），两条路互不影响。
 不给 `--assets` 时脚本会自己找：当前目录（或 `--production-dir` 的上一级）下的 `05-资产/母稿` → `05-资产` → 当前目录。
