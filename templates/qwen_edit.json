@@ -148,8 +148,8 @@
           0
         ],
         "negative_prompt": "hazy, foggy veil, washed out colors, lifted blacks, low contrast, muddy grey shadows, flat grey studio backdrop cast, milky film haze, desaturated skin, overexposed highlights",
-        "latent_width": 1376,
-        "latent_height": 768,
+        "latent_width": 1920,
+        "latent_height": 1088,
         "mode": "填充",
         "ref_image_size": "自动",
         "image_01": [
