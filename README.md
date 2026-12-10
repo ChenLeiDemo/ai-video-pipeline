@@ -8,7 +8,7 @@
 
 - **纯 API**：只提交 API 格式图；画布 JSON 提交会 500。
 - **五个模板**：`templates/` 里主用与 A/B 对照 API 图，每步只改 4–6 个字段。
-- **两道门禁**：`check_graph` 提交前拦占位符/缺图/参考图数不符/帧数不符/缺分块；`verify_output` 事后验帧数、时长、分辨率、音轨。
+- **两道门禁**：`check_graph` 提交前拦占位符/缺图/参考图数不符/帧数不符/缺分块/种子与 latent 规格不符；`verify_output` 事后验帧数、时长、分辨率、音轨。
 - **可批量**：`batch.mjs` 使用外部 plan 跑整批，支持 `--plates-only` 先图后片停机验收、`--stop-after-plate` 逐段停机续跑、`--seed` 整批覆盖种子（优先级：`--seed` > 作业 `seed` > 计划 `defaultSeed` > 召回 > 剧名哈希 > 常量兜底并日志明示）、`--crop-face` 46% 头像裁切、`--qwen-template bfs` 旧版回退、`t2i` / `image`（含 `@tail` 借尾帧）/ `video` / `tail`，断点续跑、逐镜校验。
 - **可总装**：`assemble.mjs` 按 plan 拼片，统一画幅、`trimHead`/`trimTail`、淡入淡出、底噪、响度归一、封装 `mov_text` / `--burn-srt` 字幕、输出 CMX3600 EDL。
 - **可体检**：`doctor.mjs` 一条命令查 Node / ffmpeg / 节点类 / 模型。
