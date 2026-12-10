@@ -250,9 +250,9 @@ function buildImage(job, resolvedRefs = null, promptOverride = null) {
   }
   g['83'].inputs.value = promptOverride ?? job.image.prompt;
   g['67'].inputs.noise_seed = job.image.seed ?? job.seed ?? 1;
-  const jobIsVertical = String(job.aspectRatio ?? job.image?.aspectRatio ?? '').includes('9:16');
-  g['125'].inputs.latent_width = job.image.width ?? (jobIsVertical ? 1088 : 1920);
-  g['125'].inputs.latent_height = job.image.height ?? (jobIsVertical ? 1920 : 1088);
+  // Qwen 图统一 16:9 横屏出图，不随项目画幅切竖屏（竖屏成片时参考图由 H3 链缩放）
+  g['125'].inputs.latent_width = job.image.width ?? 1920;
+  g['125'].inputs.latent_height = job.image.height ?? 1088;
   g['64'].inputs.filename_prefix = `${PREFIX}/${job.id}${job.kind === 'image' ? '_PLATE' : '_KF'}`;
   return g;
 }

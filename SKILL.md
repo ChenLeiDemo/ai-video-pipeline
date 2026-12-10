@@ -218,7 +218,7 @@ node scripts/assemble.mjs plan.json --burn-srt        # 需要硬字幕发布版
 
 ## 13. 批量与校验（直接执行 `comfy-production` 投产包）
 
-`scripts/batch.mjs` 支持直接消费上游 `comfy-production` 导出的投产包目录（`production-E01/`）：目录里有 `batch-plan.json`（2.1）时按作业级契约执行（分片作业、站位定格帧作业、逐作业 `renderMode` / `expectedFrames`，详见 README「新版投产包」节）；没有时回退解析 `E01-xx/index.md` 段卡（1.x 旧包）。内置：分阶段先图后片停机验收（`--plates-only` 全量先图后片，或 `--stop-after-plate` 逐段停机：新出一段视频后、下一段定格帧生成即停并写核验单）、断点续跑（跳过已产出作业）、产物校验（时长/帧数/音轨）、新版产物按 `<out>/<作业id>/<作业id>_p1.mp4` 落盘供总装逐字读取。种子确定性优先级：`--seed` > 作业 `seed` > 计划级 `defaultSeed`（整剧主种子）> `seeds.jsonl` 召回 > 剧名哈希兜底（与编译层逐字同算法）> 常量 `202612091`（仅计划缺剧名信息时触发并日志明示），不再随机；实际种子回写 `seeds.jsonl` 供召回，干跑头部输出 `planSeed` 预览。视频画幅自动规范化（`9:16` → `9:16 (Portrait Widescreen)`）。定格帧作业（`kind: image`）可用 `@tail` 借上一段成片末尾 5 帧（另存接触条 `*_tailf_strip.png` 供复核）。Qwen 图默认规格与 MOSS 母稿对齐（横屏 `1920×1088` / 竖屏 `1088×1920`，作业显式宽高优先）。
+`scripts/batch.mjs` 支持直接消费上游 `comfy-production` 导出的投产包目录（`production-E01/`）：目录里有 `batch-plan.json`（2.1）时按作业级契约执行（分片作业、站位定格帧作业、逐作业 `renderMode` / `expectedFrames`，详见 README「新版投产包」节）；没有时回退解析 `E01-xx/index.md` 段卡（1.x 旧包）。内置：分阶段先图后片停机验收（`--plates-only` 全量先图后片，或 `--stop-after-plate` 逐段停机：新出一段视频后、下一段定格帧生成即停并写核验单）、断点续跑（跳过已产出作业）、产物校验（时长/帧数/音轨）、新版产物按 `<out>/<作业id>/<作业id>_p1.mp4` 落盘供总装逐字读取。种子确定性优先级：`--seed` > 作业 `seed` > 计划级 `defaultSeed`（整剧主种子）> `seeds.jsonl` 召回 > 剧名哈希兜底（与编译层逐字同算法）> 常量 `202612091`（仅计划缺剧名信息时触发并日志明示），不再随机；实际种子回写 `seeds.jsonl` 供召回，干跑头部输出 `planSeed` 预览。视频画幅自动规范化（`9:16` → `9:16 (Portrait Widescreen)`）。定格帧作业（`kind: image`）可用 `@tail` 借上一段成片末尾 5 帧（另存接触条 `*_tailf_strip.png` 供复核）。Qwen 图统一 16:9 横屏 `1920×1088` 出图，不随项目画幅切竖屏（作业显式宽高优先）。
 
 ```bash
 # 0) dry-run 核对全部作业、参考图与跳过状态

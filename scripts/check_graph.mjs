@@ -117,8 +117,8 @@ async function main() {
     const expectW = val('--width', null); const expectH = val('--height', null);
     if (g['125']?.class_type === 'TextEncodeQwenImage21GH' && (expectW || expectH)) {
       const lw = g['125'].inputs?.latent_width; const lh = g['125'].inputs?.latent_height;
-      const specOk = (Number(lw) === 1920 && Number(lh) === 1088) || (Number(lw) === 1088 && Number(lh) === 1920);
-      if (!specOk) err(`125.latent ${lw}x${lh} 不在现行规格集 {1920x1088, 1088x1920}，旧包规格已过期，请从 ai-drama-skills 重新导出 batch-plan`);
+      const specOk = (Number(lw) === 1920 && Number(lh) === 1088);
+      if (!specOk) err(`125.latent ${lw}x${lh} 不在现行规格集 {1920x1088}（Qwen 统一 16:9 横屏出图），旧包规格已过期，请从 ai-drama-skills 重新导出 batch-plan`);
       else if (expectW && expectH && (Number(expectW) !== Number(lw) || Number(expectH) !== Number(lh))) err(`声明尺寸 ${expectW}x${expectH} 与 125.latent ${lw}x${lh} 不一致`);
     }
     const expectSeed = val('--seed', null);

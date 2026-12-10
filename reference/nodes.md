@@ -27,7 +27,7 @@
 | 54 / 127 / 129 / 141 / 142 / 143 / 144 / 145 | LoadImage | 参考图 1~8（按需保留前 N 槽，多余整条删除） |
 | 318~325 | 图像缩放范围孤海 | 长边限制 2048 / 32 对齐（与 1~8 槽一一对应） |
 | 83 | PrimitiveStringMultiline | 提示词输入 |
-| 125 | TextEncodeQwenImage21GH | `image_01..10` 插槽、prompt、anti-haze `negative_prompt`、latent 尺寸（现行规格集横屏 `1920×1088` / 竖屏 `1088×1920`，`check_graph` 按 `--width/--height` 与 `--seed` 对账，旧规格包须重新导出） |
+| 125 | TextEncodeQwenImage21GH | `image_01..10` 插槽、prompt、anti-haze `negative_prompt`、latent 尺寸（现行规格集仅横屏 `1920×1088`，Qwen 统一 16:9 出图；`check_graph` 按 `--width/--height` 与 `--seed` 对账，旧规格包须重新导出） |
 | 62 | CFGGuider | cfg 1.6（提升暗部黑位与微反差） |
 | 67 | RandomNoise | 种子（换卡只改这里） |
 | 60 / 68 | KSamplerSelect / ManualSigmas | euler_ancestral，9 步 sigma 串 |

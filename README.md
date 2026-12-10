@@ -12,7 +12,7 @@
 - **可批量**：`batch.mjs` 使用外部 plan 跑整批，支持 `--plates-only` 先图后片停机验收、`--stop-after-plate` 逐段停机续跑、`--seed` 整批覆盖种子（优先级：`--seed` > 作业 `seed` > 计划 `defaultSeed` > 召回 > 剧名哈希 > 常量兜底并日志明示）、`--crop-face` 46% 头像裁切、`--qwen-template bfs` 旧版回退、`t2i` / `image`（含 `@tail` 借尾帧）/ `video` / `tail`，断点续跑、逐镜校验。
 - **可总装**：`assemble.mjs` 按 plan 拼片，统一画幅、`trimHead`/`trimTail`、淡入淡出、底噪、响度归一、封装 `mov_text` / `--burn-srt` 字幕、输出 CMX3600 EDL。
 - **可体检**：`doctor.mjs` 一条命令查 Node / ffmpeg / 节点类 / 模型。
-- **实测**：RTX 5060 Laptop 8GB / ComfyUI 0.46.x；Moody Moss 1080p（`1920×1088` 两采）= 65s（热）/ 70s（冷），Qwen 四图 1376×768 = 188s（历史规格实测，现行默认已对齐母稿 `1920×1088`，新规格耗时待本机复测），H3 0.7MP 一采 192 帧（8s）= 586s，H3 二采 243 帧 = 682s，无 OOM。
+- **实测**：RTX 5060 Laptop 8GB / ComfyUI 0.46.x；Moody Moss 1080p（`1920×1088` 两采）= 65s（热）/ 70s（冷），Qwen 四图 1376×768 = 188s（历史规格实测），Qwen 现行统一横屏 `1920×1088` 五参考图生成 255.6s、显存峰值 7376MiB 无 OOM（2026-12-10 复测），H3 0.7MP 一采 192 帧（8s）= 586s，H3 二采 243 帧 = 682s，无 OOM。
 
 ## 要求
 
