@@ -14,7 +14,7 @@
 
 ## 3. 节点包
 
-模板用到 40 个节点类（清单见 `reference/requirements.json` 的 `classes`）。装齐这些包：
+模板用到 47 个节点类（清单见 `reference/requirements.json` 的 `classes`）。装齐这些包：
 
 | 包 | 提供的类（示例） |
 |---|---|
@@ -35,10 +35,10 @@
 
 | 目录 | 文件 |
 |---|---|
-| `diffusion_models` | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8.safetensors`、`Qwen2.1\qwen-image-2.1-turbo-int8_convrot.safetensors`、`Minimax\10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors` |
-| `text_encoders` | `qwen3.5_9b_ultra_uncensored_heretic_int8_convrot.safetensors`、`qwen3vl_8b_int8_convrot.safetensors`、`qwen3vl_32b_minimax_h3_int8_convrot.safetensors` |
+| `diffusion_models` | `Moss\Moody-Moss-Mix-V6_00001__clean-fp8.safetensors`、`Qwen2.1\qwen-image-2.1-turbo-int8_convrot.safetensors`、`Minimax\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors` |
+| `text_encoders` | `qwen3.5_9b_ultra_uncensored_heretic_int8_convrot.safetensors`、`qwen3vl_8b_int8_convrot_uc.safetensors`、`qwen3vl_32b_minimax_h3_int8_convrot.safetensors` |
 | `vae` | `flux2-vae.safetensors`、`qwen_image_2.1_vae_bf16.safetensors`、`minimax\minimax_h3_audio_vae_fp32.safetensors`、`minimax\minimax_h3_video_vae_fp16.safetensors` |
-| `loras` | `Qwen2.1 一致性无偏移_GH_V1.0.safetensors`、`Qwen21-bfs_head_v1.1_qwen_2.1.safetensors`、`Qwen21-bfs_body_swap_v1.0_qwen_2.1.safetensors` |
+| `loras` | `Minimax\MysticXXX_MMH3-V5-ref2va.safetensors`、`Minimax\pika_h3_flex_ref2va_v1_bf16.safetensors`、`Qwen2.1 一致性无偏移_GH_V1.0.safetensors`（仅 `--qwen-template bfs` 旧版回退时另需 `Qwen21-bfs_head_v1.1_qwen_2.1.safetensors`、`Qwen21-bfs_body_swap_v1.0_qwen_2.1.safetensors`） |
 | `latent_upscale_models` | `minimax_h3_latent_upscaler_3d_fp16.safetensors` |
 
 ## 5. ffmpeg
@@ -84,12 +84,12 @@ ERROR 占位符未填: 9.prompt, 57.image, 206.image, 209.image
 模板**不携带任何示例参考图**——`LoadImage.image` 同样是占位（`REPLACE_WITH_REF1.png`）。真正必需的是参考图**本身**（多图编辑必须接图，I2VA 必须有首帧），但具体文件名由你按本项目填。占位符未填时跳过文件存在性检查；填齐后才逐个校验，缺失会明确报错并要求先 `POST /upload/image` 或拷进 `COMFY_INPUT`。
 失败说明脚本在工作；再拿一个真实小样跑通一次生成，即安装完成。
 
-## 8. 分辨率：别把 720p 硬上 1080p
+## 8. 分辨率：一采 VSR 直出与备选二采总装
 
-- 生成端一采 608×352、二采 1216×704（0.2MP ×2）。这是 8GB 卡上的稳态。
+- 默认一采（`h3_pass1.json`，`≤ 8s / 192 帧`）：`0.7MP`（`640×1152` / `1152×640`）经内置 `RTXVideoSuperResolution` 2× 直出 **`1280×2304`**（横屏 **`2304×1280`**），总装无需再放大；备选二采（`h3_pass2.json`，`> 8s` 长镜头）：`0.2MP` 一采 `352×608` → 二采 `704×1216`（横屏 `1216×704`）。
 - 总装默认 `mode: "fit"`：等比放进 1080p 画布，两侧补黑边，**不裁切、不拉伸**。
-- `mode: "crop"` 会填满 1080p 并裁掉约 3% 边缘；`mode: "native"` 保持 1216×704 不放大。
-- 从 704p 放大到 1080p **不会增加细节**，只是重采样。要真细节，先跑 SeedVR2（另装模型）再总装，或直接交付 1216×704。
+- `mode: "crop"` 会填满 1080p 并裁掉约 3% 边缘；`mode: "native"` 保持源码尺寸不缩放。
+- 备选二采的 704p 放大到 1080p **不会增加细节**，只是重采样；要真细节，优先拆片走默认一采 VSR 2×，或先跑 SeedVR2（另装模型）再总装、或直接 `native` 交付 `1216×704`。
 
 ## 9. 常见问题
 

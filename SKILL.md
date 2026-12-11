@@ -5,7 +5,7 @@ description: 用本地 ComfyUI 的 REST API 按分镜文档投产 AI 短剧：Qw
 
 # ComfyUI 短剧投产（API 执行版）
 
-纯执行层：驱动本地 ComfyUI 按上游 `comfy-production 2.5.0` 导出的投产包（`production-E##/`，V2.1 `batch-plan.json` 作业级契约）串行出片。**上游 `ai-drama-skills` 负责全部前期（大纲/角色/美术/剧本/站位/分镜/投产卡与提示词），本技能不改戏、不改分镜、不重写提示词，只管"怎么跑、怎么验、怎么归档"。**
+纯执行层：驱动本地 ComfyUI 按上游 `comfy-production 2.7.0` 导出的投产包（`production-E##/`，V2.1 `batch-plan.json` 作业级契约）串行出片。**上游 `ai-drama-skills` 负责全部前期（大纲/角色/美术/剧本/站位/分镜/投产卡与提示词），本技能不改戏、不改分镜、不重写提示词，只管"怎么跑、怎么验、怎么归档"。**
 
 ## 0. 五条铁律
 
@@ -35,7 +35,7 @@ curl -s 127.0.0.1:8188/object_info/LoadImage   # image 列表里要有模板中�
 1. **备资产母稿（仅首次）**：新角色/场景/道具母稿走 §3（MOSS 文生图），**出图后必须先过 §8 资产图严格质检，不合格重抽，禁止带病入库**，定稿命名为 `<编号>.png`（如 `S04.png`、`C01.png`）。
 2. **默认 0.7MP 一采 + RTX VSR 2× 直出 Ref2VA 视频**：用 `scripts/batch.mjs --production-dir <DIR> --assets <ASSETS>`（目录里有 batch-plan.json 时自动读它，直接传 batch-plan.json 文件等价），默认走 `templates/h3_pass1.json` 一采 + `201 RTXVideoSuperResolution` 2× 直出（`1280×2304` 竖屏 / `2304×1280` 横屏，一采上限 `8s / 192 帧`，§5/§6），**无需逐镜先跑 Qwen 生关键帧**；新版包逐作业照 `renderMode` 执行、超限分片生产侧已切好，**不要加 `--pass2`**；`--pass2` 只对旧包的 >8s 长镜头有效（切回 `templates/h3_pass2.json`）。
 3. **可选锚图（仅少数段）**：仅当投产卡显式指定 `anchorFrame`（或同角色换装/局部修复）时，才按 §4 跑 Qwen 多图编辑并过 §8 关键帧质检。
-4. **质检与归档**：成片自动过 `verify_output`（时长/帧数/音轨）并抽帧质检（§8）；不通过只换 `15.seed`，最多 3 次；通过即归档进 `E##-##/<id>_p1.mp4`（或二采 `<id>_p2.mov`），由于一采成片已内置 2× VSR 到 `1280×2304`，后续 `assemble-plan.json` 总装只需保持原尺寸或下采样至 1080p，无需再放大（§9）。
+4. **质检与归档**：成片自动过 `verify_output`（时长/帧数/音轨）并抽帧质检（§8）；不通过只换 `15.seed`，连败 2 次转取证、累计达 3 次停损改镜；通过即按 `archiveFile` 归档进 `assets/<作业id>/<作业id>_p1.mp4`（或二采 `assets/<作业id>/<作业id>_p2.mov`），由于一采成片已内置 2× VSR 到 `1280×2304`，后续 `assemble-plan.json` 总装只需保持原尺寸或下采样至 1080p，无需再放大（§9）。
 5. **可选尾帧接力**：投产卡声明 `tailFrom` 时，从上游段成片抽末帧（`-sseof -0.2`）作为本段 `Picture 1`。
 
 不要跳步、不要并发；跑 `--pass2` 长镜头（>192 帧）时不要为了省时间关掉 `34`（V10 时间分块）。
@@ -104,7 +104,7 @@ node scripts/comfy_run.mjs kf.json --timeout 600
 - **总装无需再放大**：内置 VSR 2× 后成片分辨率已高于 1080p，总装阶段（`assemble.mjs`）直接 `native` 保留或 `fit`/`crop` 下采样到 1080p 即可。
 - **一采时长上限为 `8s / 192 帧`**（RTX 5060 8GB 实测 `124f` 含 VSR 2× 全程仅 `285.4s`；`192f` 一采耗时约 `585.8s`）。分镜尽量控制在 ≤ 6–8s 内。
 - **`9.ref_image_size` 保持 `"match"`**：实测改为 `"max"` 会将 8s 一采拖慢到 `841.0s`（显存仅剩 `~100 MB`），且画质无明显提升。
-- **备选二采（仅 `> 8s` 长镜头）**：使用 `templates/h3_pass2.json`（同款 `hybrid_b25-49 + 三LoRA` 与 `comfy kitchen attention`，叠加节点 `8` `BlockSparseAttention (sol-attn)` + `29` 3D 2× 放大 + `34` `MMH3TemporalSplitParamsV10` (`124/22/0.999`) + `31/45` 4 步二采，`0.2MP → 704×1216`，输出节点 `114` `mov/prores`）。**帧数 > 192 跑二采时必须保留 `34`**，否则大概率 OOM。
+- **备选二采（仅 `> 8s` 长镜头）**：使用 `templates/h3_pass2.json`（同款 `hybrid_b25-49 + 双LoRA` 与 `comfy kitchen attention`，叠加节点 `8` `BlockSparseAttention (sol-attn)` + `29` 3D 2× 放大 + `34` `MMH3TemporalSplitParamsV10` (`124/22/0.999`) + `31/45` 4 步二采，`0.2MP → 704×1216`，输出节点 `114` `mov/prores`）。**帧数 > 192 跑二采时必须保留 `34`**，否则大概率 OOM。
 
 ```bash
 node scripts/check_graph.mjs shot.json --pictures 3 --frames 192
@@ -138,7 +138,7 @@ node scripts/comfy_run.mjs shot.json --timeout 900
    6. 五官清晰还原角色设定板左栏正面半身像，未误抓右栏无五官简化轮廓；
    7. **人数逐一清点**：成图人数与板面计数句 N 一致（主角逐个对名、群演逐个计数）；
    8. **群演不得克隆**：群演无人与主角同脸、群演之间长相衣着互不相同、无清晰面部特写。
-   - 不合格先改提示词/换 `67.noise_seed`（必要时可启用 `--crop-face` 强化面部细节）；同一失败连败 2 次停改提示词转取证，每次只改 1 个主变量；累计最多 4 次仍不合格停机退回上游修资产或分镜。
+   - 不合格先改提示词/换 `67.noise_seed`（必要时可启用 `--crop-face` 强化面部细节）；同一失败连败 2 次立即停改提示词转取证（先看成图与尾帧接触条定位变量），每次只改 1 个主变量；累计返修达 3 次仍不合格强制停损退回上游改镜、调整机位或补 `anchorFrame`（无放宽档）。
 5. 结果按 `段号/资产 | 核对项 | 符合/偏离 | 差异` 记到 ledger 旁边。
 
 - **视频（一采直出 / 备选二采）**：抽 1fps 网格 + 切点前后 0.2s。先核动作/走位/台词口型是否按提示词发生，再看手部完整度、面部崩解、画外人声错嘴。不通过只换 `15.seed`，最多 3 次。
@@ -203,7 +203,7 @@ node scripts/assemble.mjs plan.json --burn-srt        # 需要硬字幕发布版
 ## 11. 不要做的
 
 - 不要提交 UI 画布 JSON，不要试图"点开关"。
-- 不要随意拆掉模板中已启用的三 LoRA 链（`65/78/79`）；一采模板的 `Node 8`（`BlockSparseAttention (spark-attn)`）已正式启用，不要拆掉或改其参数（keep 20% / 0.2~0.9 / dense_blocks 0-2,-1 / sink exact_kv_and_rows）；也不要启用已旁路的 `204` RelayVSR。
+- 不要随意拆掉模板中已启用的双 LoRA 链（`65/79`，`78 Singularity v2` 已移除）；一采模板的 `Node 8`（`BlockSparseAttention (spark-attn)`）已正式启用，不要拆掉或改其参数（keep 20% / 0.2~0.9 / dense_blocks 0-2,-1 / sink exact_kv_and_rows）；也不要启用已旁路的 `204` RelayVSR。
 - Qwen：不要碰 `34/35`（提示词优化器，与主链无关）；默认使用已验证的 `qwen_edit.json`（去 `355/356`、`62` 连 `354`、`cfg=1.6` + 去灰负向词），需要回退 `bfs` LoRA 时再传 `--qwen-template bfs`。
 - 不要给 `15`（或 Qwen `67`）填 -1：API 只认字面值，随机由 agent 自己生成。
 

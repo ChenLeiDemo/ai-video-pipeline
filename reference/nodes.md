@@ -4,7 +4,7 @@
 
 ## 号重复且含义完全不同（最危险）
 
-| 节点 | Qwen 工作流 | H3 工作流（`H3_hybrid_b25-49_单采_三LoRA.json` / 备选二采） |
+| 节点 | Qwen 工作流 | H3 工作流（源画布 `H3_hybrid_b25-49_单采_三LoRA.json` 已去节点 78 改双 LoRA / 备选二采） |
 |---|---|---|
 | 1 | UNETLoader（`qwen-image-2.1-turbo`） | UNETLoader（`Minimax\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8`） |
 | 2 | CLIPLoader（`qwen3vl_8b`） | CLIPLoader（`qwen3vl_32b_minimax_h3`） |
@@ -37,7 +37,7 @@
 
 参考图数量规则：`<imageN>` 有几个，就保留几条 `LoadImage → 图像缩放 → 125.image_0N`，其余整条删掉。
 
-## H3 工作流（默认一采 `H3_hybrid_b25-49_单采_三LoRA.json` / 备选二采 `8G工作流_V10分块二采.json`）
+## H3 工作流（默认一采源自 `H3_hybrid_b25-49_单采_三LoRA.json`，已去节点 `78` 改双 LoRA / 备选二采 `8G工作流_V10分块二采.json`）
 
 默认模板 `h3_pass1.json`（28 节点）保留：
 

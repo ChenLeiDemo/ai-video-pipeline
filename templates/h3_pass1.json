@@ -1,7 +1,7 @@
 {
   "_meta": {
-    "purpose": "MiniMax H3 单采 + RTX VSR 2x 模板（0.7MP 640x1152 → 1280x2304 竖屏 / 1152x640 → 2304x1280 横屏，comfy kitchen attention + 三LoRA，单 MP4 输出）",
-    "workflow": "H3_hybrid_b25-49_单采_三LoRA.json",
+    "purpose": "MiniMax H3 单采 + RTX VSR 2x 模板（0.7MP 640x1152 → 1280x2304 竖屏 / 1152x640 → 2304x1280 横屏，comfy kitchen attention + 双LoRA，单 MP4 输出）",
+    "workflow": "H3_hybrid_b25-49_单采_三LoRA.json（已移除节点 78，实跑双 LoRA）",
     "model": "Minimax\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int8.safetensors + Minimax\\MysticXXX_MMH3-V5-ref2va.safetensors (0.5) + Minimax\\pika_h3_flex_ref2va_v1_bf16.safetensors (1.0)",
     "required_edits": [
       "9.prompt",
@@ -12,7 +12,7 @@
       "所有 LoadImage.image：换成本项目参考图文件名"
     ],
     "notes": [
-      "Node 5 使用 ModelAttentionBackend (comfy kitchen attention)；Node 8 BlockSparseAttention (spark-attn, keep_percent=20, 0.2~0.9, dense_blocks=0-2,-1, sink=exact_kv_and_rows) 插在 Node 7 与三LoRA链之间（2026-12-10 E02-15 A/B 实测：175f 冷启动 569.52s vs 基线 594.39s，抽帧无网格纹理）",
+      "Node 5 使用 ModelAttentionBackend (comfy kitchen attention)；Node 8 BlockSparseAttention (spark-attn, keep_percent=20, 0.2~0.9, dense_blocks=0-2,-1, sink=exact_kv_and_rows) 插在 Node 7 与双LoRA链之间（2026-12-10 E02-15 A/B 实测：175f 冷启动 569.52s vs 基线 594.39s，抽帧无网格纹理）",
       "Node 65/79 串联 MysticXXX_MMH3-V5-ref2va (0.5) + pika_h3_flex_ref2va_v1 (1.0)",
       "Node 7 shift_video=6 / shift_audio=3；Node 21 er_sde / Node 22 simple 6 步",
       "Node 12 默认 9:16 竖屏 0.7MP（640x1152）；横屏改 aspect_ratio 为 16:9 (Widescreen) → 1152x640",
